@@ -1,0 +1,362 @@
+{
+  "name": "editlume",
+  "displayName": "EditLume",
+  "description": "通过自选模型提供行内代码补全和同文件下一处编辑建议。两项功能可分别指定 API 地址、协议和模型。",
+  "version": "0.1.0",
+  "publisher": "bitlumen",
+  "private": true,
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Programming Languages", "Other"],
+  "keywords": ["autocomplete", "inline completion", "next edit", "FIM", "AI"],
+  "main": "./dist/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      {
+        "command": "editlume.configure",
+        "category": "EditLume",
+        "title": "配置 API 和模型"
+      },
+      {
+        "command": "editlume.setApiKey",
+        "category": "EditLume",
+        "title": "设置或更换 API Key"
+      },
+      {
+        "command": "editlume.clearApiKey",
+        "category": "EditLume",
+        "title": "清除 API Key"
+      },
+      {
+        "command": "editlume.testConnection",
+        "category": "EditLume",
+        "title": "测试模型连接"
+      },
+      {
+        "command": "editlume.openSettings",
+        "category": "EditLume",
+        "title": "打开设置"
+      },
+      {
+        "command": "editlume.togglePause",
+        "category": "EditLume",
+        "title": "暂停或恢复建议"
+      },
+      {
+        "command": "editlume.showStats",
+        "category": "EditLume",
+        "title": "查看本次会话统计"
+      },
+      {
+        "command": "editlume.menu",
+        "category": "EditLume",
+        "title": "打开快捷菜单"
+      },
+      {
+        "command": "editlume.completion.trigger",
+        "category": "EditLume",
+        "title": "立即触发自动补全"
+      },
+      {
+        "command": "editlume.nextEdit.trigger",
+        "category": "EditLume",
+        "title": "预测下一处编辑"
+      },
+      {
+        "command": "editlume.nextEdit.jump",
+        "category": "EditLume",
+        "title": "跳转到下一处编辑"
+      },
+      {
+        "command": "editlume.nextEdit.preview",
+        "category": "EditLume",
+        "title": "预览下一处编辑的差异"
+      },
+      {
+        "command": "editlume.nextEdit.accept",
+        "category": "EditLume",
+        "title": "接受下一处编辑"
+      },
+      {
+        "command": "editlume.nextEdit.dismiss",
+        "category": "EditLume",
+        "title": "忽略下一处编辑"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "editlume.nextEdit.jump",
+          "when": "editlume.nextEditPending"
+        },
+        {
+          "command": "editlume.nextEdit.accept",
+          "when": "editlume.nextEditReady"
+        },
+        {
+          "command": "editlume.nextEdit.preview",
+          "when": "editlume.nextEditPending || editlume.nextEditReady"
+        },
+        {
+          "command": "editlume.nextEdit.dismiss",
+          "when": "editlume.nextEditPending || editlume.nextEditReady"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "editlume.nextEdit.jump",
+        "key": "tab",
+        "when": "editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inlineSuggestionVisible && !inSnippetMode && !editorHasMultipleSelections && !editorHasSelection && !editorTabMovesFocus && !renameInputVisible && !parameterHintsVisible && !inlineEditVisible && config.editlume.nextEdit.useTab && editlume.nextEditPending"
+      },
+      {
+        "command": "editlume.nextEdit.accept",
+        "key": "tab",
+        "when": "editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inlineSuggestionVisible && !inSnippetMode && !editorHasMultipleSelections && !editorHasSelection && !editorTabMovesFocus && !renameInputVisible && !parameterHintsVisible && !inlineEditVisible && config.editlume.nextEdit.useTab && editlume.nextEditReady"
+      },
+      {
+        "command": "editlume.nextEdit.dismiss",
+        "key": "escape",
+        "when": "editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inlineSuggestionVisible && !inSnippetMode && !editorHasMultipleSelections && !editorHasSelection && (editlume.nextEditPending || editlume.nextEditReady)"
+      },
+      {
+        "command": "editlume.nextEdit.jump",
+        "key": "alt+]",
+        "when": "editorTextFocus && editlume.nextEditPending"
+      },
+      {
+        "command": "editlume.nextEdit.accept",
+        "key": "alt+enter",
+        "when": "editorTextFocus && editlume.nextEditReady"
+      }
+    ],
+    "configuration": {
+      "title": "EditLume",
+      "properties": {
+        "editlume.completion.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "启用自动补全。首次使用请运行「EditLume: 配置 API 和模型」。"
+        },
+        "editlume.completion.baseUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "自动补全的 API 基础地址（含版本路径，如 https://api.example.com/v1），也可填写所选协议的完整标准端点。请勿包含密钥。"
+        },
+        "editlume.completion.exactUrl": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "直接使用自动补全的完整地址，不追加协议路径。适用于使用自定义路由的网关。"
+        },
+        "editlume.completion.model": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "自动补全使用的模型 ID。留空时不发请求。",
+          "maxLength": 256
+        },
+        "editlume.completion.protocol": {
+          "type": "string",
+          "default": "chat",
+          "scope": "machine",
+          "description": "选择自动补全所使用的请求格式。",
+          "enum": [
+            "chat",
+            "responses",
+            "fim"
+          ],
+          "enumDescriptions": [
+            "OpenAI 兼容 Chat Completions（/chat/completions）",
+            "OpenAI Responses（/responses）",
+            "中间填充 FIM（/completions，传入 prompt 和 suffix）"
+          ]
+        },
+        "editlume.completion.auto": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "停下输入后请求行内补全。关闭后仍可手动触发。"
+        },
+        "editlume.completion.debounceMs": {
+          "type": "integer",
+          "default": 220,
+          "scope": "machine",
+          "description": "触发行内补全前的等待时间（毫秒）。",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "editlume.completion.timeoutMs": {
+          "type": "integer",
+          "default": 6000,
+          "scope": "machine",
+          "description": "自动补全请求的超时时间（毫秒）。",
+          "minimum": 500,
+          "maximum": 120000
+        },
+        "editlume.completion.maxTokens": {
+          "type": "integer",
+          "default": 256,
+          "scope": "machine",
+          "description": "自动补全单次生成的 token 上限。使用推理模型时可能需要调高。",
+          "minimum": 16,
+          "maximum": 16384
+        },
+        "editlume.completion.stream": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "请求服务端通过 SSE 返回自动补全。接口不支持流式传输时请关闭。"
+        },
+        "editlume.completion.prefixChars": {
+          "type": "integer",
+          "default": 4500,
+          "scope": "machine",
+          "description": "补全时最多发送光标前的字符数。",
+          "minimum": 100,
+          "maximum": 24000
+        },
+        "editlume.completion.suffixChars": {
+          "type": "integer",
+          "default": 1500,
+          "scope": "machine",
+          "description": "补全时最多发送光标后的字符数。",
+          "minimum": 0,
+          "maximum": 12000
+        },
+        "editlume.completion.maxLines": {
+          "type": "integer",
+          "default": 8,
+          "scope": "machine",
+          "description": "限制一次灰字建议的行数。",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "editlume.nextEdit.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "启用下一处编辑。首次使用请运行「EditLume: 配置 API 和模型」。"
+        },
+        "editlume.nextEdit.baseUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "下一处编辑的 API 基础地址（含版本路径，如 https://api.example.com/v1），也可填写所选协议的完整标准端点。请勿包含密钥。"
+        },
+        "editlume.nextEdit.exactUrl": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "直接使用下一处编辑的完整地址，不追加协议路径。适用于使用自定义路由的网关。"
+        },
+        "editlume.nextEdit.model": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "下一处编辑使用的模型 ID。留空时不发请求。",
+          "maxLength": 256
+        },
+        "editlume.nextEdit.protocol": {
+          "type": "string",
+          "default": "chat",
+          "scope": "machine",
+          "description": "选择下一处编辑所使用的请求格式。",
+          "enum": [
+            "chat",
+            "responses"
+          ],
+          "enumDescriptions": [
+            "OpenAI 兼容 Chat Completions（/chat/completions）",
+            "OpenAI Responses（/responses）"
+          ]
+        },
+        "editlume.nextEdit.auto": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "停下输入后自动触发下一处编辑。关闭后仍可手动触发。"
+        },
+        "editlume.nextEdit.debounceMs": {
+          "type": "integer",
+          "default": 800,
+          "scope": "machine",
+          "description": "自动触发下一处编辑前的等待时间（毫秒）。",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "editlume.nextEdit.timeoutMs": {
+          "type": "integer",
+          "default": 12000,
+          "scope": "machine",
+          "description": "下一处编辑请求的超时时间（毫秒）。",
+          "minimum": 500,
+          "maximum": 120000
+        },
+        "editlume.nextEdit.maxTokens": {
+          "type": "integer",
+          "default": 1024,
+          "scope": "machine",
+          "description": "下一处编辑单次生成的 token 上限。使用推理模型时可能需要调高。",
+          "minimum": 16,
+          "maximum": 16384
+        },
+        "editlume.nextEdit.stream": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "请求服务端通过 SSE 返回下一处编辑。接口不支持流式传输时请关闭。"
+        },
+        "editlume.nextEdit.useTab": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "有下一处编辑建议时，按 Tab 跳转，再按 Tab 接受。灰字、建议列表和代码片段优先。"
+        },
+        "editlume.exclude": {
+          "type": "array",
+          "default": [],
+          "scope": "machine",
+          "description": "额外排除的文件路径 glob，使用正斜杠。例如 **/private/** 和 **/*.secret.ts。内置敏感文件规则始终生效。",
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "editlume.requestsPerMinute": {
+          "type": "integer",
+          "default": 30,
+          "scope": "machine",
+          "description": "两项功能在当前窗口合计每 60 秒可发出的请求数上限。",
+          "minimum": 1,
+          "maximum": 300
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": false
+  },
+  "scripts": {
+    "compile": "tsc -p . && node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "test": "npm run compile && node --test test/*.test.cjs",
+    "test:host": "npm run compile && node scripts/test-host.cjs",
+    "test:vsix": "npm run package && node scripts/test-host.cjs --installed",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/picomatch": "4.0.3",
+    "@types/vscode": "1.95.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "picomatch": "4.0.7",
+    "typescript": "5.9.3"
+  },
+  "files": ["dist/extension.js", "dist/THIRD_PARTY_NOTICES.txt"]
+}
