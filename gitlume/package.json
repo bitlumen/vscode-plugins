@@ -79,6 +79,78 @@
         "category": "GitLume",
         "title": "在提交图中定位当前行",
         "icon": "$(git-commit)"
+      },
+      {
+        "command": "gitlume.stage",
+        "title": "暂存文件",
+        "icon": "$(add)",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.unstage",
+        "title": "取消暂存文件",
+        "icon": "$(remove)",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.commit",
+        "title": "提交已暂存的更改",
+        "icon": "$(check)",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.commitAndPush",
+        "title": "提交并推送",
+        "icon": "$(sync)",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.push",
+        "title": "推送",
+        "icon": "$(cloud-upload)",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.generateMessage",
+        "title": "AI 生成提交说明",
+        "category": "GitLume",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "gitlume.regenerateMessage",
+        "title": "AI 重新生成提交说明",
+        "category": "GitLume",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gitlume.selectModel",
+        "title": "切换提交模型",
+        "category": "GitLume",
+        "icon": "$(server)"
+      },
+      {
+        "command": "gitlume.manageModels",
+        "title": "管理模型配置",
+        "category": "GitLume",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "gitlume.aiCommit",
+        "title": "AI 生成并自动提交",
+        "category": "GitLume",
+        "icon": "$(check)"
+      },
+      {
+        "command": "gitlume.aiCommitAndPush",
+        "title": "AI 自动提交并确认推送",
+        "category": "GitLume",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "gitlume.splitCommit",
+        "title": "AI 智能拆分暂存更改",
+        "category": "GitLume",
+        "icon": "$(split-horizontal)"
       }
     ],
     "menus": {
@@ -89,9 +161,14 @@
           "group": "navigation@80"
         },
         {
-          "command": "gitlume.showRepository",
-          "when": "scmProvider == git",
-          "group": "gitlume@1"
+          "submenu": "gitlume.actions",
+          "group": "gitlume@1",
+          "when": "scmProvider == git"
+        },
+        {
+          "command": "gitlume.generateMessage",
+          "group": "navigation@81",
+          "when": "scmProvider == git"
         }
       ],
       "explorer/context": [
@@ -149,6 +226,64 @@
           "group": "gitlume@4",
           "when": "resourceScheme == file"
         }
+      ],
+      "gitlume.actions": [
+        {
+          "command": "gitlume.showRepository",
+          "when": "scmProvider == git",
+          "group": "gitlume@1"
+        },
+        {
+          "command": "gitlume.stage",
+          "group": "write@1"
+        },
+        {
+          "command": "gitlume.unstage",
+          "group": "write@2"
+        },
+        {
+          "command": "gitlume.commit",
+          "group": "write@3"
+        },
+        {
+          "command": "gitlume.commitAndPush",
+          "group": "write@4"
+        },
+        {
+          "command": "gitlume.push",
+          "group": "write@5"
+        },
+        {
+          "command": "gitlume.generateMessage",
+          "group": "models@1"
+        },
+        {
+          "command": "gitlume.regenerateMessage",
+          "group": "models@2"
+        },
+        {
+          "command": "gitlume.selectModel",
+          "group": "models@3"
+        },
+        {
+          "command": "gitlume.manageModels",
+          "group": "models@4"
+        },
+        {
+          "command": "gitlume.aiCommit",
+          "group": "models@5",
+          "when": "config.gitlume.ai.enableAutoCommit"
+        },
+        {
+          "command": "gitlume.aiCommitAndPush",
+          "group": "models@6",
+          "when": "config.gitlume.ai.enableAutoCommit && config.gitlume.ai.enableAutoPush"
+        },
+        {
+          "command": "gitlume.splitCommit",
+          "group": "models@7",
+          "when": "config.gitlume.ai.enableSplit"
+        }
       ]
     },
     "configuration": {
@@ -165,9 +300,119 @@
           "type": "boolean",
           "default": false,
           "description": "自动显示当前行的作者、日期和提交摘要。启用前可关闭内置 Git 的行尾注释以避免重复。"
+        },
+        "gitlume.ai.profiles": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "description": "OpenAI 兼容的模型配置。通过「GitLume: 管理模型配置」添加密钥。请勿将密钥写入设置。",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "baseUrl",
+              "model"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "baseUrl": {
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "gitlume.ai.localOnly": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "仅允许连接 localhost、127.0.0.1 或 [::1]。"
+        },
+        "gitlume.ai.language": {
+          "type": "string",
+          "scope": "machine",
+          "default": "简体中文",
+          "description": "生成提交说明时使用的语言。"
+        },
+        "gitlume.ai.prompt": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "自定义提交说明生成指令。留空使用内置指令。",
+          "editPresentation": "multilineText"
+        },
+        "gitlume.ai.template": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "提交格式或团队模板。留空使用 Conventional Commits。",
+          "editPresentation": "multilineText"
+        },
+        "gitlume.ai.includeTicket": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "从分支名提取类似 APP-123 的编号并添加到提示词中。"
+        },
+        "gitlume.ai.maxInputChars": {
+          "type": "integer",
+          "scope": "machine",
+          "default": 24000,
+          "description": "过滤后的暂存差异最大字符数。",
+          "minimum": 500,
+          "maximum": 150000
+        },
+        "gitlume.ai.exclude": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "description": "额外排除的仓库相对路径，支持 glob 通配符。例如 **/private/**。",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gitlume.ai.timeoutSeconds": {
+          "type": "integer",
+          "scope": "machine",
+          "default": 60,
+          "description": "模型请求超时秒数。",
+          "minimum": 5,
+          "maximum": 300
+        },
+        "gitlume.ai.enableAutoCommit": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "显示自动提交操作。确认发送后，直接提交所有暂存更改，不再编辑 AI 草稿。"
+        },
+        "gitlume.ai.enableAutoPush": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "与自动提交一起启用，提交成功后显示推送目标供确认。"
+        },
+        "gitlume.ai.enableSplit": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "允许 AI 按文件建议分组，逐组确认并提交。"
         }
       }
-    }
+    },
+    "submenus": [
+      {
+        "id": "gitlume.actions",
+        "label": "GitLume"
+      }
+    ]
   },
   "scripts": {
     "compile": "tsc -p . && vue-tsc -p webview --noEmit && node scripts/build.mjs",
@@ -175,7 +420,9 @@
     "test": "npm run compile && node --test test/*.test.cjs",
     "test:ui": "npm run compile && node --test test/ui.cjs",
     "vscode:prepublish": "npm run compile",
-    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links",
+    "test:host": "npm run compile && node scripts/test-host.cjs",
+    "test:vsix": "npm run package && node scripts/test-host.cjs --installed"
   },
   "devDependencies": {
     "@types/node": "20.19.43",

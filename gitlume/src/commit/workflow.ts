@@ -1,0 +1,191 @@
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { Cancelled, UserError, gitPath } from '../git/client';
+import { changePath } from '../git/types';
+import { ensureOpen, keyOf, type Context } from '../git/repositories';
+import { ensureSame, requireStaged, sameChanges, staged, verifyCommit, WriteQueue, type IndexState } from './state';
+import { preparePush, upstream, verifyPush, type Target } from './push';
+import { commitGroup, type Group } from './split';
+
+const sign = (ctx: Context) => vscode.workspace.getConfiguration('git', ctx.repo.rootUri).get('enableCommitSigning', false);
+const name = (ctx: Context) => path.basename(ctx.git.root);
+
+export class CommitWorkflow implements vscode.Disposable {
+  private readonly queue = new WriteQueue();
+  private readonly drafts = new Map<string, { state: IndexState; sub: vscode.Disposable }>();
+
+  dispose(): void {
+    for (const entry of this.drafts.values()) entry.sub.dispose();
+    this.drafts.clear();
+  }
+
+  private forget(ctx: Context): void {
+    const key = keyOf(ctx);
+    this.drafts.get(key)?.sub.dispose();
+    this.drafts.delete(key);
+  }
+
+  apply(ctx: Context, snapshot: IndexState, message: string): void {
+    ensureOpen(ctx);
+    this.forget(ctx);
+    ctx.repo.inputBox.value = message;
+    const commit = ctx.repo.onDidCommit(() => this.forget(ctx));
+    const close = ctx.api.onDidCloseRepository(repo => {
+      if (repo.rootUri.toString() === keyOf(ctx)) this.forget(ctx);
+    });
+    this.drafts.set(keyOf(ctx), { state: snapshot, sub: vscode.Disposable.from(commit, close) });
+  }
+
+  async stage(ctx: Context, undo: boolean): Promise<void> {
+    const { repo, git } = ctx;
+    const entries = () => undo ? repo.state.indexChanges
+      : [...repo.state.workingTreeChanges, ...repo.state.untrackedChanges];
+    const choices = Array.from(new Set(entries().map(c => c.uri.fsPath))).map(file => ({
+      label: gitPath(git.root, file), file,
+    }));
+    if (!choices.length) throw new UserError(undo ? '当前没有已暂存的文件。' : '当前没有可暂存的文件。');
+    const selected = await vscode.window.showQuickPick(choices, {
+      canPickMany: true,
+      title: `${name(ctx)} · ${undo ? '取消暂存' : '暂存'}整个文件`,
+      placeHolder: '只处理所选文件。若要暂存部分代码，请使用原生差异编辑器。',
+    });
+    if (!selected?.length) return;
+    await this.queue.run(keyOf(ctx), async () => {
+      ensureOpen(ctx);
+      const files = selected.map(item => item.file);
+      if (undo) await repo.revert(files);
+      else await repo.add(files);
+    });
+  }
+
+  async submit(ctx: Context, withPush: boolean): Promise<void> {
+    const initial = await staged(ctx.git);
+    requireStaged(initial);
+    const draft = this.drafts.get(keyOf(ctx));
+    if (draft) {
+      try { ensureSame(draft.state, initial); }
+      catch {
+        const action = await vscode.window.showWarningMessage(
+          '生成草稿后暂存区或分支发生了变化，本次未提交。',
+          { modal: true, detail: '请重新生成。也可以保留输入框文字，解除草稿关联后手动核对再提交。' },
+          '解除关联并保留文字');
+        if (action) this.forget(ctx);
+        return;
+      }
+    }
+    const original = ctx.repo.inputBox.value;
+    const message = original.trim() || (await vscode.window.showInputBox({
+      title: `${name(ctx)} · 提交说明`, placeHolder: '输入提交说明，或按 Esc 返回源代码管理面板',
+      ignoreFocusOut: true,
+    }))?.trim();
+    if (!message) return;
+    const confirmation = await vscode.window.showInformationMessage(
+      `提交 ${initial.changes.length} 项暂存更改到 ${initial.branch || '分离 HEAD'}？`,
+      { modal: true, detail: `${ctx.git.root}\n\n${message}${withPush ? '\n\n提交后将单独确认推送目标。' : ''}` },
+      '确认提交');
+    if (!confirmation) return;
+    await this.commit(ctx, initial, message, withPush, () => {
+      if (ctx.repo.inputBox.value !== original) throw new UserError('输入框已变化，请重新核对后再提交。');
+    });
+  }
+
+  async commit(ctx: Context, initial: IndexState, message: string, withPush: boolean, guard: () => void): Promise<void> {
+    await this.queue.run(keyOf(ctx), async () => {
+      requireStaged(initial);
+      ensureSame(initial, await staged(ctx.git));
+      ensureOpen(ctx);
+      guard();
+      try {
+        await ctx.repo.commit(message, { all: false, useEditor: false, signCommit: sign(ctx) || undefined });
+      } catch {
+        throw new UserError('提交未完成，请检查 Git 输出、Hooks 和签名状态。未执行推送。');
+      }
+      this.forget(ctx);
+      const head = await verifyCommit(ctx.git, initial);
+      if (withPush) await this.pushNow(ctx, head);
+      else void vscode.window.showInformationMessage(`${name(ctx)} · 已提交 ${head.slice(0, 8)}。`);
+    });
+  }
+
+  async push(ctx: Context): Promise<void> {
+    await this.queue.run(keyOf(ctx), () => this.pushNow(ctx));
+  }
+
+  private async pushNow(ctx: Context, expectedHead?: string): Promise<void> {
+    ensureOpen(ctx);
+    const { git, repo } = ctx;
+    const local = await git.branch();
+    if (!local || !await git.head()) throw new UserError('分离 HEAD 或空分支无法推送，请先切换到有提交的本地分支。');
+    let chosen: Target | undefined;
+    if (!await upstream(git, local)) {
+      const remotes = (await git.text(['remote'])).split('\n').filter(Boolean);
+      if (!remotes.length) throw new UserError('仓库未配置远端。本地提交会保留。');
+      const remote = await vscode.window.showQuickPick(remotes, { title: '选择要建立上游的远端' });
+      if (!remote) return;
+      const branch = await vscode.window.showInputBox({
+        title: '输入目标分支名称', value: local, ignoreFocusOut: true,
+        prompt: `推送成功后将跟踪 ${remote} 上的目标分支。`,
+      });
+      if (!branch) return;
+      chosen = { remote, branch };
+    }
+    const plan = await preparePush(git, chosen);
+    if (plan.local !== local || (expectedHead && plan.head !== expectedHead)) {
+      throw new UserError('当前分支或提交已变化，已停止推送。');
+    }
+    const count = plan.ahead === undefined ? '未知（本地没有目标分支的跟踪记录）' : plan.ahead + ' 个';
+    const dest = plan.remote + '/' + plan.branch;
+    const confirmed = await vscode.window.showWarningMessage(
+      `将 ${local} 推送到 ${dest}？`, {
+        modal: true,
+        detail: [
+          git.root, `本地提交  ${plan.head.slice(0, 12)}`, `预计推送  ${count}，包含此前未推送的提交。`,
+          plan.behind ? `本地记录显示落后 ${plan.behind} 个提交，普通推送可能被拒绝。` : '数量根据本地记录计算，远端可能已有更新。',
+          plan.setUpstream ? '推送成功后将建立上游跟踪。' : '',
+        ].filter(Boolean).join('\n'),
+      }, '确认推送');
+    if (!confirmed) return;
+    verifyPush(plan, await preparePush(git, chosen));
+    ensureOpen(ctx);
+    try {
+      await repo.push(plan.remote, plan.refspec, plan.setUpstream);
+    } catch {
+      throw new UserError('推送失败，本地提交已保留。请检查远端更新和凭据，然后使用「GitLume: 推送」单独重试。');
+    }
+    void vscode.window.showInformationMessage(`已推送到 ${dest}。`);
+  }
+
+  async split(ctx: Context, initial: IndexState, groups: Group[], guard: () => void): Promise<void> {
+    await this.queue.run(keyOf(ctx), async () => {
+      const remaining = new Set(initial.changes);
+      let head = initial.head;
+      for (const [i, group] of groups.entries()) {
+        const chosen = group.files.map(n => initial.changes[n]);
+        const approved = await vscode.window.showInformationMessage(
+          `${name(ctx)} · 第 ${i + 1}/${groups.length} 组 · ${initial.branch || '分离 HEAD'}`,
+          { modal: true, detail: [group.message, '', ...chosen.map(changePath)].join('\n') },
+          '提交此组', '编辑说明后提交');
+        if (!approved) throw new Cancelled();
+        const message = approved === '提交此组' ? group.message : await vscode.window.showInputBox({
+          title: '编辑此组的提交说明，按 Enter 提交', value: group.message, ignoreFocusOut: true,
+        });
+        if (!message?.trim()) throw new Cancelled();
+        const current = await staged(ctx.git);
+        if (current.head !== head || current.branch !== initial.branch || !sameChanges(current.changes, [...remaining])) {
+          throw new UserError('分支或暂存区已变化，已停止剩余分组。');
+        }
+        const paths = new Set(chosen.map(changePath));
+        const items = current.changes.filter(c => paths.has(changePath(c)));
+        if (!sameChanges(items, chosen)) throw new UserError('暂存的改名关系发生变化，请重新生成分组。');
+        head = await commitGroup(ctx.git, current, items, message.trim(), sign(ctx), () => {
+          ensureOpen(ctx);
+          guard();
+        });
+        chosen.forEach(change => remaining.delete(change));
+        this.forget(ctx);
+        await ctx.repo.status();
+      }
+      void vscode.window.showInformationMessage(`已完成 ${groups.length} 个分组提交。未参与分组的内容仍在暂存区。`);
+    });
+  }
+}

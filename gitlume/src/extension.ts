@@ -5,12 +5,16 @@ import { UserError } from './git/client';
 import { logPage } from './git/history';
 import { HistoryPanels } from './history/panel';
 import { BlameController } from './blame/controller';
+import { CommitWorkflow } from './commit/workflow';
+import { AIController } from './ai/controller';
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('GitLume');
   const panels = new HistoryPanels(context.extensionUri);
   const blame = new BlameController(panels);
-  context.subscriptions.push(output, panels, blame);
+  const workflow = new CommitWorkflow();
+  const ai = new AIController(context, workflow);
+  context.subscriptions.push(output, panels, blame, ai, workflow);
 
   function register<A extends unknown[]>(name: string, handler: (...args: A) => Promise<void> | void): void {
     context.subscriptions.push(vscode.commands.registerCommand('gitlume.' + name, async (...args: A) => {
@@ -22,6 +26,20 @@ export function activate(context: vscode.ExtensionContext): void {
     }));
   }
 
+  register('manageModels', () => ai.models.manage());
+  register('selectModel', async () => { await ai.models.select(); });
+  const modes = {
+    generateMessage: 'draft', regenerateMessage: 'draft', aiCommit: 'auto',
+    aiCommitAndPush: 'autoPush', splitCommit: 'split',
+  } as const;
+  for (const [command, mode] of Object.entries(modes)) {
+    register(command, async (source?: Source) => ai.generate(await contextFor(source), mode));
+  }
+  register('stage', async (source?: Source) => workflow.stage(await contextFor(source), false));
+  register('unstage', async (source?: Source) => workflow.stage(await contextFor(source), true));
+  register('commit', async (source?: Source) => workflow.submit(await contextFor(source), false));
+  register('commitAndPush', async (source?: Source) => workflow.submit(await contextFor(source), true));
+  register('push', async (source?: Source) => workflow.push(await contextFor(source)));
   register('toggleFileBlame', () => blame.toggleFile());
   register('toggleLineBlame', () => blame.toggleLine());
   register('lineHistory', () => blame.locate(false));

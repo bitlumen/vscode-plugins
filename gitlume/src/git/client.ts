@@ -154,6 +154,7 @@ export class Git {
   }
 
   async branch(signal?: AbortSignal): Promise<string> {
-    return this.text(['symbolic-ref', '--quiet', '--short', 'HEAD'], { allow: [1], signal });
+    const ref = await this.text(['symbolic-ref', '--quiet', 'HEAD'], { allow: [1], signal });
+    return ref.replace(/^refs\/heads\//, '');
   }
 }

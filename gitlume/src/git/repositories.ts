@@ -5,11 +5,15 @@ import type { Scope } from './types';
 
 export interface Repo extends Repository {
   readonly inputBox: { value: string };
+  readonly ui: { selected: boolean; onDidChange: vscode.Event<void> };
+  readonly onDidCommit: vscode.Event<void>;
   readonly state: Repository['state'] & {
     readonly onDidChange: vscode.Event<void>;
     readonly remotes: readonly { name: string; fetchUrl?: string; pushUrl?: string }[];
     readonly mergeChanges: readonly unknown[];
     readonly rebaseCommit?: unknown;
+    readonly workingTreeChanges: readonly { uri: vscode.Uri }[];
+    readonly untrackedChanges: readonly { uri: vscode.Uri }[];
   };
   status(): Promise<void>;
   commit(message: string, options: { all: false; signCommit?: boolean; useEditor?: boolean }): Promise<void>;

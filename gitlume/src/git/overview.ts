@@ -11,7 +11,7 @@ export interface Repository {
       readonly ahead?: number;
       readonly behind?: number;
     };
-    readonly indexChanges: readonly unknown[];
+    readonly indexChanges: readonly { uri: Uri }[];
   };
 }
 
