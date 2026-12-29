@@ -5,12 +5,16 @@ import { Cancelled, UserError, gitPath } from '../git/client';
 import { changePath, nestedPaths } from '../git/types';
 import { ensureOpen, keyOf, type Context } from '../git/repositories';
 import {
-  ensureSame, readIndex, requireStaged, sameChanges, staged, unstagePaths, verifyCommit, WriteQueue, type IndexState,
+  ensureSame, readIndex, requireStaged, sameChanges, staged, unstagePaths, WriteQueue, type IndexState,
 } from './state';
-import { preparePush, upstream, verifyPush, type Target } from './push';
+import { establishUpstream, preparePush, upstream, verifyPush, type Target } from './push';
 import { commitGroup, type Group } from './split';
 
-const sign = (ctx: Context) => vscode.workspace.getConfiguration('git', ctx.repo.rootUri).get('enableCommitSigning', false);
+function commitOptions(ctx: Context) {
+  const config = vscode.workspace.getConfiguration('git', ctx.repo.rootUri);
+  return { sign: config.get('enableCommitSigning', false), requireUserConfig: config.get('requireGitUserConfig', true) };
+}
+
 const name = (ctx: Context) => path.basename(ctx.git.root);
 
 export class CommitWorkflow implements vscode.Disposable {
@@ -113,16 +117,20 @@ export class CommitWorkflow implements vscode.Disposable {
   async commit(ctx: Context, initial: IndexState, message: string, withPush: boolean, guard: () => void): Promise<void> {
     await this.queue.run(keyOf(ctx), async () => {
       requireStaged(initial);
-      ensureSame(initial, await staged(ctx.git));
-      ensureOpen(ctx);
-      guard();
-      try {
-        await ctx.repo.commit(message, { all: false, useEditor: false, signCommit: sign(ctx) || undefined });
-      } catch {
-        throw new UserError('提交未完成，请检查 Git 输出、Hooks 和签名状态。未执行推送。');
+      const original = ctx.repo.inputBox.value;
+      const head = await commitGroup(ctx.git, initial, initial.changes, message, commitOptions(ctx), () => {
+        ensureOpen(ctx);
+        guard();
+      });
+      if (ctx.repo.inputBox.value === original) {
+        ctx.repo.inputBox.value = '';
+        this.forget(ctx);
       }
-      this.forget(ctx);
-      const head = await verifyCommit(ctx.git, initial);
+      try {
+        await ctx.repo.status();
+      } catch {
+        throw new UserError('本地提交已创建，但源代码管理刷新失败。请刷新后核对，未执行推送。');
+      }
       if (withPush) await this.pushNow(ctx, head);
       else void vscode.window.showInformationMessage(`${name(ctx)} · 已提交 ${head.slice(0, 8)}。`);
     });
@@ -170,9 +178,23 @@ export class CommitWorkflow implements vscode.Disposable {
     verifyPush(plan, await preparePush(git, chosen));
     ensureOpen(ctx);
     try {
-      await repo.push(plan.remote, plan.refspec, plan.setUpstream);
+      await repo.push(plan.remote, plan.refspec, false);
     } catch {
       throw new UserError('推送失败，本地提交已保留。请检查远端更新和凭据，然后使用「GitLume: 推送」单独重试。');
+    }
+    try {
+      if (plan.setUpstream) {
+        await establishUpstream(git, plan);
+        await repo.status();
+      }
+      // A push that skipped the superproject can still exit successfully.
+      const target = await upstream(git, plan.local);
+      if (!target?.tracking || target.remote !== plan.remote || target.branch !== plan.branch ||
+          await git.text(['rev-parse', '--verify', target.tracking]) !== plan.head) {
+        throw new UserError('上游跟踪引用与已确认提交不符。');
+      }
+    } catch {
+      throw new UserError(`无法确认 ${dest} 已更新到所选提交。请核对远端分支和本地上游设置。`);
     }
     void vscode.window.showInformationMessage(`已推送到 ${dest}。`);
   }
@@ -197,13 +219,13 @@ export class CommitWorkflow implements vscode.Disposable {
         const paths = new Set(chosen.map(changePath));
         const items = current.changes.filter(c => paths.has(changePath(c)));
         if (!sameChanges(items, chosen)) throw new UserError('暂存的改名关系发生变化，请重新生成分组。');
-        head = await commitGroup(ctx.git, current, items, group.message, sign(ctx), () => {
+        head = await commitGroup(ctx.git, current, items, group.message, commitOptions(ctx), () => {
           ensureOpen(ctx);
           guard();
         });
         chosen.forEach(change => remaining.delete(change));
         completed++;
-        this.forget(ctx);
+        // The input still contains the original draft. Let submit detect its stale snapshot.
         await ctx.repo.status();
       }
       void vscode.window.showInformationMessage(`已完成 ${completed} 个分组提交，暂存区剩余 ${remaining.size} 项。`);

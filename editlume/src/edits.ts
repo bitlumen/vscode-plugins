@@ -12,6 +12,12 @@ export interface Candidate {
   text: string;
 }
 
+// Check raw fragments before JSON escaping, including text no longer in the document.
+export function looksSensitive(text: string): boolean {
+  return /-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}|\bbearer\s+[\w./+=-]{8,}|\beyJ[\w-]+\.[\w-]{10,}\.[\w-]{10,}/i.test(text)
+    || /(?:api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|secret|password|passwd|token|authorization)["']?\s*[:=]\s*(?:["'\x60][^\s"'\x60]{4,}|(?=[\w+-]*[\d+-])[\w+-]{8,}(?=\s|$|[,;]))/i.test(text);
+}
+
 // Adjacent typing, backspaces and replacement of a selection count as one change.
 // Only the last entry has offsets relative to the current document.
 export function recordEdit(history: Edit[], edit: Edit): Edit[] {

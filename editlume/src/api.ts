@@ -186,6 +186,16 @@ async function read(response: Response, protocol: Protocol): Promise<Result> {
   return result;
 }
 
+// The edit reply is itself JSON inside the protocol envelope. Escapes are decoded twice.
+function echoesKey(text: string, key: string): boolean {
+  if (text.includes(key)) return true;
+  if (!text.includes('\\')) return false;
+  let edit;
+  try { edit = JSON.parse(text)?.edit; }
+  catch { return false; } // Plain inline output or an invalid edit (rejected by parseEdit).
+  return [edit?.oldText, edit?.newText].some(value => typeof value === 'string' && value.includes(key));
+}
+
 export async function request(connection: Connection, prompt: Prompt, signal: AbortSignal): Promise<Result> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), connection.timeoutMs);
@@ -205,7 +215,7 @@ export async function request(connection: Connection, prompt: Prompt, signal: Ab
       throw httpError(response);
     }
     const result = await read(response, connection.protocol);
-    if (connection.apiKey && result.text.includes(connection.apiKey)) {
+    if (connection.apiKey && echoesKey(result.text, connection.apiKey)) {
       throw new ApiError('模型回复包含当前 API Key，已丢弃本次建议。');
     }
     return result;

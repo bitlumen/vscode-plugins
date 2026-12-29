@@ -50,10 +50,7 @@ export class Timeline {
 
   async locate(id: string, size: number, signal: AbortSignal, emit: (items: Row[]) => void): Promise<void> {
     if (this.rows.has(id) || !this.more) return;
-    if (this.scope && !this.scope.directory) {
-      while (this.more && !this.rows.has(id)) emit(await this.page(size, signal));
-      return;
-    }
+    this.cursor.pending = undefined;
     let batch: Row[] = [];
     let found = false;
     let stopped = false;
@@ -63,7 +60,7 @@ export class Timeline {
       batch = [];
       emit(items);
     };
-    await walkCommits(this.git, this.tips, this.cursor.offset, this.scope?.path, signal, item => {
+    await walkCommits(this.git, this.tips, this.cursor, this.scope, signal, item => {
       checkAbort(signal);
       if (batch.length >= size) {
         flush();

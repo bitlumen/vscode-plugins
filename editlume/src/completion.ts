@@ -119,7 +119,7 @@ export class Completion implements vscode.InlineCompletionItemProvider, vscode.D
     const manual = context.triggerKind === vscode.InlineCompletionTriggerKind.Invoke;
     const settings = vscode.workspace.getConfiguration('editlume', document);
     const change = this.change?.document === document ? this.change : undefined;
-    if (!manual && (!settings.get('completion.auto', true) || change?.skip)) return [];
+    if (!manual && (settings.get('completion.auto', true) !== true || change?.skip)) return [];
 
     const cursor = cursorContext(document, position, settings);
     if (!manual && !cursor.prefix.trim() && !cursor.suffix.trim()) return [];

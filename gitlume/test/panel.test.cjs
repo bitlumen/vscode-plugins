@@ -6,7 +6,7 @@ const { createRequire } = require('node:module');
 const { compileFunction } = require('node:vm');
 
 // Deliver real panel messages with a controlled completion order for Git lookups.
-function graph(t) {
+function graph(t, pageSize = 10, singleFile = false) {
   const updates = [];
   const pending = [];
   const ids = ['a'.repeat(40), 'b'.repeat(40)];
@@ -20,7 +20,7 @@ function graph(t) {
   const vscode = {
     window: { createWebviewPanel: () => panel },
     Uri: { joinPath: (...parts) => parts.join('/') }, ViewColumn: { Active: 1 },
-    workspace: { getConfiguration: () => ({ get: () => 10 }) },
+    workspace: { getConfiguration: () => ({ get: () => pageSize }) },
   };
   const file = require.resolve('../out/history/panel');
   const load = createRequire(file);
@@ -36,6 +36,10 @@ function graph(t) {
   t.after(() => panels.dispose());
   const git = {
     root: 'repo', head: async () => ids[0], branch: async () => 'main',
+    async raw([command], { onChunk }) {
+      assert.equal(command, 'log');
+      onChunk(Buffer.from(ids.map(id => [id, '', 'author', '1', 'subject', 'M', 'a.txt', ''].join('\0')).join('')));
+    },
     async text([command], { signal }) {
       if (command === 'for-each-ref') return '';
       if (command === 'log') return ids.map(id => [id, '', 'author', '1', 'subject', ''].join('\0')).join('');
@@ -45,10 +49,18 @@ function graph(t) {
   };
   const api = { onDidCloseRepository: () => subscription };
   const repo = { state: { onDidChange: () => subscription } };
-  panels.open({ api, repo, git });
+  panels.open({ api, repo, git }, singleFile ? { path: 'a.txt', directory: false, revision: ids[0] } : undefined);
   const send = message => { webview.receive(message); return setImmediate(); };
   return { send, pending, updates, ids };
 }
+
+test('无效页长回退到默认值，文件历史不会反复返回空页', async t => {
+  const { send, updates, ids } = graph(t, 'invalid', true);
+  await send({ type: 'ready' });
+  const page = updates.find(msg => msg.type === 'page');
+  assert.deepEqual(page.items.map(item => item.id), ids);
+  assert.equal(page.more, false);
+});
 
 test('旧提交 ID 查询晚于新查询返回时，不抢占当前提交', async t => {
   const { send, pending, updates, ids } = graph(t);

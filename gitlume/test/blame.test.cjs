@@ -1,7 +1,88 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { blame, label, requiredRange } = require('../out/blame/model');
+const { blame, label, requiredRanges } = require('../out/blame/model');
 const { fixture } = require('./repository.cjs');
+
+function watchedFile(t, git, file, text, head) {
+  const { readFileSync } = require('node:fs');
+  const { createRequire } = require('node:module');
+  const { compileFunction } = require('node:vm');
+  const path = require('node:path');
+  const uri = { fsPath: path.join(git.root, file) };
+  let notify;
+  const state = {
+    HEAD: { commit: head }, indexChanges: [],
+    onDidChange(fn) { notify = fn; return { dispose() { notify = undefined; } }; },
+  };
+  const modulePath = require.resolve('../out/blame/controller');
+  const load = createRequire(modulePath);
+  const exports = {};
+  const modules = {
+    vscode: {}, '../git/repositories': { contextFor: async () => ({ git, repo: { state } }) },
+  };
+  compileFunction(readFileSync(modulePath, 'utf8'), ['exports', 'require'], { filename: modulePath })(
+    exports, name => modules[name] ?? load(name));
+  const controller = Object.create(exports.BlameController.prototype);
+  const editor = {
+    document: { version: 1, lineCount: text.split('\n').length, uri, getText: () => text },
+    selection: { active: { line: 0 } }, visibleRanges: [], setDecorations() {},
+  };
+  const watch = { whole: true };
+  t.after(() => { clearTimeout(watch.timer); watch.repository?.dispose(); });
+  return {
+    uri, watch, read: () => controller.read(editor, watch),
+    visible: (...ranges) => { editor.visibleRanges = ranges.map(([a,b]) => ({ start: { line: a }, end: { line: b } })); },
+    change(index) { state.indexChanges = index; notify(); },
+  };
+}
+
+test('文档及 HEAD 未变时，暂存改名和取消暂存使代码归属失效，并中止旧查询', async t => {
+  const { git, run, write, commit, root } = fixture(t);
+  const text = 'text\n';
+  const original = write('old', text);
+  const first = commit('initial');
+  require('node:fs').renameSync(original, require('node:path').join(root, 'new'));
+  const file = watchedFile(t, git, 'new', text, first);
+  const untracked = await file.read();
+  assert.equal(untracked.lines.get(0).id, undefined);
+  file.change([{ uri: { fsPath: original + '-unrelated' } }]);
+  assert.equal(await file.read(), untracked);
+  run('add', '-A');
+  const old = { fsPath: original };
+  file.change([{ uri: old, originalUri: old, renameUri: file.uri, status: 3 }]);
+  assert.equal(file.watch.cache, undefined);
+  assert.equal((await file.read()).lines.get(0).id, first);
+  run('reset', '--quiet', 'HEAD', '--', 'old', 'new');
+  file.change([]);
+  assert.equal((await file.read()).lines.get(0).id, undefined);
+  file.change([{ uri: file.uri, status: 1 }]);
+  const pending = file.read();
+  await Promise.resolve();
+  const signal = file.watch.task.signal;
+  file.change([]);
+  assert.equal(signal.aborted, true);
+  await assert.rejects(pending, require('../out/git/client').Cancelled);
+  assert.equal(file.watch.cache, undefined);
+});
+
+test('折叠大文件按区间查询并缓存，打开隐藏区时补查，不跨越空隙', async t => {
+  const { git, write, commit } = fixture(t);
+  const text = 'line\n'.repeat(180000);
+  write('large', text);
+  const first = commit('large');
+  const file = watchedFile(t, git, 'large', text, first);
+  file.visible([0,20], [179975,179999]);
+  const ends = await file.read();
+  assert.equal(ends.lines.size, 196);
+  assert.equal(ends.lines.get(179999).id, first);
+  assert.equal(ends.lines.has(90000), false);
+  file.visible([10,20], [179990,179999]);
+  assert.equal(await file.read(), ends);
+  file.visible([89990,90000], [90005,90010]);
+  const middle = await file.read();
+  assert.equal(middle.lines.size, 171);
+  assert.equal(middle.lines.get(90000).id, first);
+});
 
 test('未保存插入行有独立标记，历史行随文本向下移动，切片保持绝对行号', async t => {
   const { git, run, write, commit } = fixture(t);
@@ -33,6 +114,6 @@ test('空仓库、未跟踪文件、空内容及大文件可视区', async t => 
   const data = await blame(git,'new','local',{start:0,end:0});
   assert.equal(label(data.get(0),true),'未提交');
   assert.equal((await blame(git,'new','',{start:0,end:0})).size,0);
-  assert.deepEqual(requiredRange(45000, [{start:1100,end:1125}], 2100, true), {start:1025,end:1200});
-  assert.deepEqual(requiredRange(45000, [], 12, false), {start:0,end:87});
+  assert.deepEqual(requiredRanges(45000, [{start:1100,end:1125}]), [{start:1025,end:1200}]);
+  assert.deepEqual(requiredRanges(45000, [{start:12,end:12}]), [{start:0,end:87}]);
 });

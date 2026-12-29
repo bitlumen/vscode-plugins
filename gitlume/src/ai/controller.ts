@@ -76,8 +76,11 @@ export class AIController implements vscode.Disposable {
       const message = await run('GitLume · 正在生成提交说明', () => complete(url, apiKey, payload, prefs.timeout, signal));
       await fresh();
       if (mode === 'split') {
-        const proposed = validateGroups(message, reviewed.included);
+        const proposed = validateGroups(message, reviewed.included, apiKey);
         const groups = await reviewGroups(snapshot.root, snapshot.changes, proposed, signal);
+        if (apiKey && groups.some(group => group.message.includes(apiKey))) {
+          throw new UserError('分组说明含有凭据信息，已放弃写入。');
+        }
         await fresh();
         await this.workflow.split(ctx, snapshot, groups, guard);
       } else if (mode === 'auto' || mode === 'autoPush') {

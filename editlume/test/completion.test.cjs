@@ -6,7 +6,7 @@ const { compileFunction } = require('node:vm');
 const InlineCompletionTriggerKind = { Invoke: 0, Automatic: 1 };
 
 // Control the two editor views and the model response independently.
-function fixture(t) {
+function fixture(t, auto = true) {
   const point = offset => ({ offset, isEqual: other => other.offset === offset });
   const text = 'const x = ';
   const document = {
@@ -25,7 +25,8 @@ function fixture(t) {
     },
     workspace: {
       onDidChangeTextDocument() {}, onDidCloseTextDocument() {},
-      getConfiguration: () => ({ get: (key, fallback) => key === 'completion.debounceMs' ? 1 : fallback }),
+      getConfiguration: () => ({ get: (key, fallback) =>
+        key === 'completion.debounceMs' ? 1 : key === 'completion.auto' ? auto : fallback }),
     },
     languages: { registerInlineCompletionItemProvider() {} },
     commands: { registerCommand() {} },
@@ -52,6 +53,16 @@ function fixture(t) {
     completion.provideInlineCompletionItems(document, position, { triggerKind }, token);
   return { editor, point, selectionChanged, runtime, requests, trigger };
 }
+
+test('only boolean true enables automatic completions, manual invoke stays available', async t => {
+  for (const auto of [false, 'false', 'true', 1, null, true]) {
+    const { requests, trigger } = fixture(t, auto);
+    await trigger(InlineCompletionTriggerKind.Automatic);
+    assert.equal(requests.length, auto === true ? 1 : 0);
+    assert.equal((await trigger())[0]?.insertText, '42;');
+    assert.equal(requests.length, 1);
+  }
+});
 
 test('moving a second view of the same document does not cancel the active inline request', async t => {
   const { editor, point, selectionChanged, trigger } = fixture(t);

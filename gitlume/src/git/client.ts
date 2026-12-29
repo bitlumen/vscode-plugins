@@ -37,6 +37,7 @@ interface RunOptions {
   maxBytes?: number;
   timeout?: number;
   indexFile?: string;
+  commitGuard?: { branch: string; head: string; tree: string };
   write?: boolean;
   allow?: number[];
   /** Return false once the caller has the requested prefix of a read-only result. */
@@ -101,6 +102,18 @@ export class Git {
     for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX']) delete env[key];
     if (!options.write) env.GIT_OPTIONAL_LOCKS = '0';
     if (options.indexFile) env.GIT_INDEX_FILE = options.indexFile;
+    if (options.commitGuard) {
+      // Git invokes its editor after reading HEAD and running pre-commit. Check
+      // the approved parent and temporary tree inside that same commit process.
+      // The command is fixed. Ref names and IDs are data, never shell syntax.
+      const { branch, head, tree } = options.commitGuard;
+      env.GITLUME_REF = branch ? 'refs/heads/' + branch : '';
+      env.GITLUME_HEAD = head;
+      env.GITLUME_TREE = tree;
+      env.GIT_EDITOR = 'test "$(git symbolic-ref --quiet HEAD)" = "$GITLUME_REF" && ' +
+        'test "$(git rev-parse --verify --quiet HEAD)" = "$GITLUME_HEAD" && ' +
+        'test "$(git write-tree)" = "$GITLUME_TREE" && :';
+    }
 
     return new Promise((resolve, reject) => {
       const child = spawn(this.executable, [

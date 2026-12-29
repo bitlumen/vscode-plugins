@@ -3,11 +3,12 @@ const assert = require('node:assert/strict');
 const { fixture } = require('./repository.cjs');
 const { staged, ensureSame, requireStaged, unstagePaths, verifyCommit, WriteQueue, ensureDraft } = require('../out/commit/state');
 const { commitGroup, validateGroups } = require('../out/commit/split');
-const { preparePush, verifyPush } = require('../out/commit/push');
+const { establishUpstream, preparePush, verifyPush } = require('../out/commit/push');
 const { changePath } = require('../out/git/types');
 const { UserError } = require('../out/git/client');
 const fs = require('node:fs');
 const path = require('node:path');
+const settings = { sign: false, requireUserConfig: true };
 
 test('拒绝空提交和过期草稿，同名重新暂存、手改、切换仓库或分支都会使快照失效', async t => {
   const { git, run, write, commit } = fixture(t);
@@ -71,16 +72,51 @@ test('按组提交只读取暂存 blob，保留同一文件未暂存编辑、改
   const before = await staged(git);
   const items = before.changes.filter(c=>['tracked','改名.ts','gone'].includes(changePath(c)));
   assert.equal(items.length, 3);
-  await commitGroup(git,before,items,'feat: grouped',false,()=>{});
+  await commitGroup(git,before,items,'feat: grouped',settings,()=>{});
   assert.equal(run('show','HEAD:tracked'),'staged version');
   assert.equal(run('show','HEAD:改名.ts'),'unchanged');
   assert.match(run('diff','--','tracked'),/unstaged version/);
   assert.equal(run('diff','--cached','--name-only'),'extra');
   assert.doesNotMatch(run('ls-tree','--name-only','HEAD'),/gone/);
   const left = await staged(git);
-  await commitGroup(git,left,left.changes,'chore: extra',false,()=>{});
+  await commitGroup(git,left,left.changes,'chore: extra',settings,()=>{});
   assert.equal(run('diff','--cached','--name-only'),'');
   assert.equal(run('log','-1','--format=%s'),'chore: extra');
+});
+
+test('启动提交前另一进程推进 HEAD 时，不能用旧索引反向删除新文件', async t => {
+  const { git, run, write, commit } = fixture(t);
+  write('a', 'base'); commit('base');
+  write('a', 'approved'); run('add', 'a');
+  const state = await staged(git);
+  let concurrent;
+  await assert.rejects(commitGroup(git, state, state.changes, 'stale', settings, () => {
+    write('other', 'from another process');
+    run('add', 'other');
+    run('commit', '-qm', 'other', '--', 'other');
+    concurrent = run('rev-parse', 'HEAD');
+  }), UserError);
+  assert.equal(run('rev-parse', 'HEAD'), concurrent);
+  assert.equal(run('show', 'HEAD:other'), 'from another process');
+  assert.equal(run('diff', '--cached', '--name-only'), 'a');
+});
+
+test('分离 HEAD 保留以 # 开头的提交说明，修改临时索引的钩子不能带入额外文件', async t => {
+  const { git, run, write, commit } = fixture(t);
+  write('a', 'base'); commit('base');
+  run('checkout', '--detach');
+  run('config', 'commit.verbose', 'true');
+  write('a', 'approved'); run('add', 'a');
+  const state = await staged(git);
+  await commitGroup(git, state, state.changes, '#123 title\n\nmessage', settings, () => {});
+  assert.equal(run('log', '-1', '--format=%B'), '#123 title\n\nmessage');
+  write('a', 'second'); run('add', 'a');
+  write('extra', 'untracked');
+  const hook = write('.git/hooks/pre-commit', '#!/bin/sh\ngit add extra\n');
+  fs.chmodSync(hook, 0o755);
+  const second = await staged(git);
+  await assert.rejects(commitGroup(git, second, second.changes, 'second', settings, () => {}), UserError);
+  ensureSame(second, await staged(git));
 });
 
 test('首次提交支持临时索引，钩子拒绝后用户暂存区和本地历史不变', async t => {
@@ -89,11 +125,11 @@ test('首次提交支持临时索引，钩子拒绝后用户暂存区和本地�
   write('second','two');
   run('add','-A');
   const initial = await staged(git);
-  await commitGroup(git,initial,[initial.changes[0]],'initial',false,()=>{});
+  await commitGroup(git,initial,[initial.changes[0]],'initial',settings,()=>{});
   const state = await staged(git);
   const hook = path.join(root,'.git/hooks/pre-commit');
   fs.writeFileSync(hook,'#!/bin/sh\nexit 1\n',{mode:0o755});
-  await assert.rejects(commitGroup(git,state,state.changes,'refuse',false,()=>{}),UserError);
+  await assert.rejects(commitGroup(git,state,state.changes,'refuse',settings,()=>{}),UserError);
   ensureSame(state,await staged(git));
   assert.equal(run('rev-list','--count','HEAD'),'1');
 });
@@ -107,7 +143,13 @@ test('推送检查覆盖首推、跟踪分支与全部待推提交，拒绝切�
   const first = await preparePush(git,{remote:'origin',branch:'topic'});
   assert.equal(first.ahead,undefined);
   assert.equal(first.setUpstream,true);
-  run('push','-u','origin',first.refspec);
+  run('push','origin',first.refspec);
+  run('config','branch.main.remote','origin');
+  run('config','branch.main.merge','refs/heads/other');
+  await assert.rejects(establishUpstream(git,first),/上游分支已变化/);
+  assert.equal(run('config','branch.main.merge'),'refs/heads/other');
+  run('branch','--unset-upstream');
+  await establishUpstream(git,first);
   assert.equal(target.run('show','topic:file'),'one');
   write('file','two'); commit('two');
   write('file','three'); commit('three');

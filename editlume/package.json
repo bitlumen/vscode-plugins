@@ -279,6 +279,12 @@
           "scope": "machine",
           "description": "停下输入后自动触发下一处编辑。关闭后仍可手动触发。"
         },
+        "editlume.nextEdit.includeHistory": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "预测下一处编辑时发送近期修改前后的文本。关闭后只发送当前文档中的候选片段。"
+        },
         "editlume.nextEdit.debounceMs": {
           "type": "integer",
           "default": 800,
@@ -357,7 +363,9 @@
     "esbuild": "0.28.2",
     "picomatch": "4.0.7",
     "semver": "7.8.6",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "yauzl": "3.4.0",
+    "yazl": "2.5.1"
   },
   "files": ["dist/extension.js", "dist/THIRD_PARTY_NOTICES.txt"]
 }

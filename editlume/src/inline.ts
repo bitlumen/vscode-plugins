@@ -22,16 +22,50 @@ export function completionPrompt({ language, prefix, suffix }: CodeContext): Pro
   };
 }
 
+// Quotes and comments may begin before the cursor. Only count brackets opened
+// by the completion, so a duplicated closer of an outer call can still be removed.
+function extraClosers({ prefix, language }: CodeContext, insert: string, open: string, close: string): Set<number> {
+  const text = prefix + insert;
+  const extra = new Set<number>();
+  const hashComment = /^(python|ruby|shellscript|powershell|perl|r|yaml|toml)$/.test(language);
+  let depth = 0;
+  let quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'" || ch === '\x60') {
+      quote = ch;
+    } else if (hashComment ? ch === '#' : text.startsWith('//', i)) {
+      i = text.indexOf('\n', i);
+      if (i < 0) break;
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) break;
+      i = end + 1;
+    } else if (i >= prefix.length) {
+      if (ch === open) depth++;
+      else if (ch === close) {
+        if (depth) depth--;
+        else extra.add(i - prefix.length);
+      }
+    }
+  }
+  return extra;
+}
+
 // An existing ')' after the cursor may close the outer call, e.g. log(getName()|).
-function suffixOverlap(text: string, suffix: string): number {
+function suffixOverlap(text: string, suffix: string, context: CodeContext): number {
+  let extra: Set<number> | undefined;
   for (let n = Math.min(text.length, suffix.length); n > 0; n--) {
     const overlap = suffix.slice(0, n);
     if (!text.endsWith(overlap)) continue;
     if (n === 1 && /[\p{L}\p{N}_$]/u.test(overlap) && text.length > 1) continue;
     const index = ')]}'.indexOf(overlap[0]);
     if (index >= 0) {
-      const before = text.slice(0, -n);
-      if (before.split('([{'[index]).length > before.split(overlap[0]).length) continue;
+      extra ??= extraClosers(context, text, '([{'[index], overlap[0]);
+      if (!extra.has(text.length - n)) continue;
     }
     return n;
   }
@@ -57,7 +91,7 @@ export function cleanCompletion(raw: string, context: CodeContext, maxLines: num
 
   const suffix = context.suffix.replace(/\r\n?/g, '\n');
   if (suffix.startsWith(text)) return '';
-  text = text.slice(0, text.length - suffixOverlap(text, suffix));
+  text = text.slice(0, text.length - suffixOverlap(text, suffix, context));
   const limit = maxLines + (text.startsWith('\n') ? 1 : 0);
   text = text.split('\n', limit).join('\n');
   if (!text.trim()) return '';

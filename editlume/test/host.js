@@ -80,8 +80,14 @@ async function testEditing(root, calls) {
   await waitFor(() => calls.slice(previous).some(call => call.url === '/v1/chat/completions' &&
     JSON.parse(call.body.messages[1].content).prefix.endsWith('42; // ')), 'automatic completion on typing');
   await command('editor.action.inlineSuggest.hide');
+  await setAuto('completion', 'false');
+  const disabledCount = calls.length;
+  await vscode.commands.executeCommand('type', { text: 'disabled' });
+  await waitFor(() => doc.lineAt(2).text.endsWith(' // disabled'), 'typed with invalid auto setting');
+  await delay(800);
+  assert.equal(calls.length, disabledCount, 'a string must not enable automatic requests');
   await setAuto('completion', false);
-  report('Typing automatically requested an inline suggestion');
+  report('Automatic completion requires a boolean true');
 
   assert.ok(await editor.edit(builder => builder.replace(new vscode.Range(0, 6, 0, 11), 'amount')));
   const before = doc.getText();
@@ -133,6 +139,25 @@ async function testEditing(root, calls) {
   assert.deepEqual(JSON.parse(calls.at(-1).body.input).recentEdits.at(-1), { oldText: 'count', newText: 'amount' });
   await next('dismiss');
   report('Debounced next edit triggered automatically');
+
+  const pending = calls.length;
+  assert.ok(await editor.edit(builder => builder.delete(new vscode.Range(0, 6, 0, 12))));
+  const jump = new vscode.Position(1, 2);
+  editor.selection = new vscode.Selection(jump, jump);
+  await waitFor(() => editor.selection.active.isEqual(jump), 'jump during next edit debounce');
+  await delay(1100);
+  assert.equal(calls.length, pending, 'changing the cursor must cancel a pending prediction');
+  await setAuto('nextEdit', false);
+  await vscode.workspace.getConfiguration('editlume').update('nextEdit.includeHistory', false, vscode.ConfigurationTarget.Global);
+  await waitFor(() => vscode.workspace.getConfiguration('editlume').get('nextEdit.includeHistory') === false, 'history opt-out');
+  assert.ok(await editor.edit(builder => builder.replace(new vscode.Range(1, 6, 1, 11), 'updated')));
+  await next('trigger');
+  assert.equal(calls.length, pending + 1);
+  const privateInput = JSON.parse(calls.at(-1).body.input);
+  assert.deepEqual(privateInput.recentEdits, []);
+  assert.ok(privateInput.candidates.some(item => item.text.includes('print(updated)')));
+  assert.ok(!JSON.stringify(privateInput).includes('count'));
+  report('Moving the cursor canceled prediction and the history opt-out excluded old text');
 
   const count = calls.length;
   const sensitive = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, '.env'));

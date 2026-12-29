@@ -76,6 +76,19 @@ function fixture(t) {
   return { values, store, secrets, messages, run, query, requests, service, vscode };
 }
 
+test('next edit rejects its own key in outgoing history before sending any request', async t => {
+  const { run, service, messages, query, requests } = fixture(t);
+  const key = 'test-key-"quoted"';
+  await run('configure', 2, 0, 'https://one.example/v1', 'edit', key);
+  const user = JSON.stringify({ recentEdits: [{ oldText: key, newText: 'value' }] });
+  await service.query('nextEdit', { system: 'system', user }, new AbortController().signal, true);
+  assert.equal(requests.length, 0);
+  assert.match(messages.at(-1), /API Key/);
+  assert.doesNotMatch(messages.join(' '), /test-key/);
+  await query('nextEdit');
+  assert.equal(requests.length, 1);
+});
+
 test('a failed second credential write restores both original connections without logging secrets', async t => {
   const { values, store, secrets, messages, run, query, requests } = fixture(t);
   await run('configure', 0, 0, 'https://first.example/v1', 'fast', 'edit', 'test-key-before');
@@ -104,6 +117,103 @@ test('a failed first setup leaves no new settings or key', async t => {
   await run('configure', 1, 0, 'https://one.example/v1', 'fast', 'test-key-1');
   assert.equal(values.size, 0);
   assert.equal(store.size, 0);
+});
+
+test('batch key rotation restores the first key on failure but preserves concurrent changes', async t => {
+  const { store, secrets, messages, run } = fixture(t);
+  await run('configure', 0, 0, 'https://one.example/v1', 'fast', 'edit', 'test-key-before');
+  const original = new Map(store);
+  const write = secrets.store;
+  let concurrent = false;
+  secrets.store = (id, value) => {
+    if (id.endsWith('nextEdit')) {
+      if (concurrent) store.set('editlume.credential.completion', 'other-window');
+      throw new Error('test-key-new');
+    }
+    return write(id, value);
+  };
+  await run('setApiKey', 0, 'test-key-new');
+  assert.deepEqual(store, original);
+  assert.match(messages.at(-1), /恢复/);
+  concurrent = true;
+  await run('setApiKey', 0, 'test-key-new');
+  assert.equal(store.get('editlume.credential.completion'), 'other-window');
+  assert.match(messages.at(-1), /部分设置无法恢复/);
+});
+
+test('batch clear reports failed roles, keeps successful deletions and allows retry', async t => {
+  const { store, secrets, messages, run } = fixture(t);
+  await run('configure', 0, 0, 'https://one.example/v1', 'fast', 'edit', 'test-key-before');
+  const remove = secrets.delete;
+  secrets.delete = id => {
+    if (id.endsWith('completion')) throw new Error('test-key-before');
+    return remove(id);
+  };
+  await run('clearApiKey', 0);
+  assert.deepEqual([...store.keys()], ['editlume.credential.completion']);
+  assert.match(messages.at(-1), /自动补全.*重试/);
+  secrets.delete = remove;
+  await run('clearApiKey', 1);
+  assert.equal(store.size, 0);
+});
+
+test('clear preserves a credential replaced while the confirmation is open', async t => {
+  const { store, messages, run, vscode } = fixture(t);
+  await run('configure', 0, 0, 'https://one.example/v1', 'fast', 'edit', 'test-key-before');
+  const confirm = vscode.window.showWarningMessage;
+  vscode.window.showWarningMessage = (message, options, action) => {
+    if (options?.modal) store.set('editlume.credential.nextEdit', 'newer');
+    return confirm(message, options, action);
+  };
+  await run('clearApiKey', 0);
+  assert.deepEqual([...store], [['editlume.credential.nextEdit', 'newer']]);
+  assert.match(messages.at(-1), /下一处编辑.*变化.*重试/);
+});
+
+test('wizard detects changes to a later role before overwriting it or enabling the connection', async t => {
+  const { values, store, vscode, messages, run } = fixture(t);
+  await run('configure', 0, 0, 'https://one.example/v1', 'fast', 'edit', 'test-key-before');
+  const original = new Map(store);
+  const get = vscode.workspace.getConfiguration;
+  vscode.workspace.getConfiguration = () => ({
+    ...get(),
+    update(key, value, target) {
+      get().update(key, value, target);
+      if (key === 'completion.baseUrl' && value === 'https://two.example/v1') {
+        values.set('nextEdit.model', 'other-window');
+      }
+    }
+  });
+  await run('configure', 0, 0, 'https://two.example/v1', 'second', 'new-edit', 'test-key-new');
+  assert.equal(values.get('nextEdit.model'), 'other-window');
+  assert.equal(values.get('completion.baseUrl'), 'https://one.example/v1');
+  assert.equal(values.get('nextEdit.enabled'), false);
+  assert.deepEqual(store, original);
+  assert.match(messages.at(-1), /变化/);
+});
+
+test('credentials changed during the prompt or before re-enabling are preserved', async t => {
+  const { values, store, secrets, vscode, messages, run } = fixture(t);
+  await run('configure', 0, 0, 'https://one.example/v1', 'fast', 'edit', 'test-key-before');
+  const input = vscode.window.showInputBox;
+  const id = 'editlume.credential.completion';
+  vscode.window.showInputBox = options => {
+    if (options.password) store.set(id, 'other-window');
+    return input(options);
+  };
+  await run('setApiKey', 0, 'test-key-new');
+  assert.equal(store.get(id), 'other-window');
+  assert.match(messages.at(-1), /变化/);
+  vscode.window.showInputBox = input;
+  const write = secrets.store;
+  secrets.store = (name, value) => {
+    write(name, value);
+    if (name.endsWith('nextEdit')) store.set(id, 'later-change');
+  };
+  await run('configure', 0, 0, 'https://two.example/v1', 'fast', 'edit', 'test-key-new');
+  assert.equal(store.get(id), 'later-change');
+  assert.equal(values.get('completion.enabled'), false);
+  assert.match(messages.at(-1), /变化/);
 });
 
 test('rollback preserves concurrent settings changes and leaves incomplete connections disabled', async t => {

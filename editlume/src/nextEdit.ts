@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { Runtime } from './contracts';
-import { candidatesFor, Edit, editPrompt, parseEdit, recordEdit, wouldUndo } from './edits';
+import { candidatesFor, Edit, editPrompt, looksSensitive, parseEdit, recordEdit, wouldUndo } from './edits';
 
 type Suggestion = {
   editor: vscode.TextEditor;
@@ -28,7 +28,7 @@ export class NextEdit implements vscode.Disposable {
   private previewId = 0;
   private snapshot?: { document: vscode.TextDocument; text: string };
   private history: Edit[] = [];
-  private timer?: NodeJS.Timeout;
+  private pending?: { timer: NodeJS.Timeout; origin: vscode.Position };
   private request?: { controller: AbortController; origin: vscode.Position };
   private suggestion?: Suggestion;
 
@@ -51,7 +51,7 @@ export class NextEdit implements vscode.Disposable {
       vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => {
         if (textEditor !== vscode.window.activeTextEditor) return;
         const item = this.suggestion;
-        const position = item?.ready ? item.range.start : item?.origin ?? this.request?.origin;
+        const position = item?.ready ? item.range.start : item?.origin ?? this.request?.origin ?? this.pending?.origin;
         if (position && (textEditor.selections.length !== 1 ||
             !textEditor.selection.isEmpty || !textEditor.selection.active.isEqual(position))) {
           this.cancel();
@@ -62,7 +62,8 @@ export class NextEdit implements vscode.Disposable {
   }
 
   private cancel(): void {
-    clearTimeout(this.timer);
+    clearTimeout(this.pending?.timer);
+    this.pending = undefined;
     this.request?.controller.abort();
     this.request = undefined;
     const item = this.suggestion;
@@ -88,7 +89,8 @@ export class NextEdit implements vscode.Disposable {
 
   private changed(event: vscode.TextDocumentChangeEvent): void {
     const { document, contentChanges } = event;
-    if (document !== vscode.window.activeTextEditor?.document || !contentChanges.length) return;
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || document !== editor.document || !contentChanges.length) return;
     this.cancel();
     const change = contentChanges[0];
     if (this.snapshot?.document !== document || !this.runtime.allowed(document, 'nextEdit') ||
@@ -97,8 +99,11 @@ export class NextEdit implements vscode.Disposable {
     }
     const start = change.rangeOffset;
     const oldText = this.snapshot.text.slice(start, start + change.rangeLength);
+    // Deleting just a value can remove the only evidence of a credential assignment.
+    const previous = this.snapshot.text.slice(Math.max(0, start - 128), start + change.rangeLength + 128);
     this.snapshot.text = document.getText();
     if (oldText === change.text) return;
+    if (looksSensitive(previous) || looksSensitive(change.text)) return this.reset();
     const previousLength = this.history.length;
     this.history = recordEdit(this.history, { start, oldText, newText: change.text });
     const last = this.history.at(-1);
@@ -107,11 +112,25 @@ export class NextEdit implements vscode.Disposable {
     const config = vscode.workspace.getConfiguration('editlume', document.uri);
     if (config.get('nextEdit.auto', true) !== true) return;
     const delay = config.get<number>('nextEdit.debounceMs', 800);
-    this.timer = setTimeout(() => void this.predict(false),
-      Number.isInteger(delay) ? Math.max(0, Math.min(10000, delay)) : 800);
+    // VS Code can deliver the cursor update after the text change. Accept the insertion
+    // point, or the original stationary cursor for an edit made elsewhere by a command.
+    const position = document.positionAt(start + change.text.length);
+    const stationary = editor.selection.active;
+    const version = document.version;
+    const run = (retries: number) => {
+      this.pending = undefined;
+      if (editor !== vscode.window.activeTextEditor || editor.document !== document || version !== document.version ||
+          editor.selections.length !== 1 || !editor.selection.isEmpty ||
+          !(editor.selection.active.isEqual(position) || editor.selection.active.isEqual(stationary))) return;
+      if (retries && this.runtime.busy('completion')) {
+        this.pending = { origin: editor.selection.active, timer: setTimeout(() => run(retries - 1), 250) };
+      } else void this.predict(false);
+    };
+    this.pending = { origin: position, timer: setTimeout(() => run(5),
+      Number.isInteger(delay) ? Math.max(0, Math.min(10000, delay)) : 800) };
   }
 
-  private async predict(manual: boolean, retries = 5): Promise<void> {
+  private async predict(manual: boolean): Promise<void> {
     this.cancel();
     const editor = vscode.window.activeTextEditor;
     if (!editor || !this.runtime.allowed(editor.document, 'nextEdit')) {
@@ -124,25 +143,33 @@ export class NextEdit implements vscode.Disposable {
       this.reset();
       if (!manual) return;
     }
-    // Give inline completion a head start, without starving edits on slow networks.
-    if (!manual && retries > 0 && this.runtime.busy('completion')) {
-      this.timer = setTimeout(() => void this.predict(false, retries - 1), 250);
-      return;
-    }
     const origin = editor.selection.active;
     const cursor = document.offsetAt(origin);
     const diagnostics = vscode.languages.getDiagnostics(document.uri)
       .filter(d => d.severity === vscode.DiagnosticSeverity.Error)
       .slice(0, 2).map(d => document.offsetAt(d.range.start));
     const text = document.getText();
-    const candidates = candidatesFor(text, cursor, this.history, diagnostics);
+    // A deletion can remove text also present in several older history entries.
+    // Keep that history local for undo detection, without forwarding it to the model.
+    const includeHistory = vscode.workspace.getConfiguration('editlume', document.uri).get('nextEdit.includeHistory', true);
+    let start = this.history.length;
+    if (includeHistory === true) {
+      while (start > 0 && this.history[start - 1].newText.trim()) start--;
+    }
+    const history = this.history.slice(start);
+    const candidates = candidatesFor(text, cursor, history, diagnostics);
+    if (history.some(edit => looksSensitive(edit.oldText) || looksSensitive(edit.newText)) ||
+        candidates.some(candidate => looksSensitive(candidate.text))) {
+      if (manual) void vscode.window.showWarningMessage('EditLume · 编辑记录或候选代码疑似包含凭据，已停止发送。');
+      return;
+    }
     if (!candidates.length || editor.selections.length !== 1 || !editor.selection.isEmpty) {
       if (manual) void vscode.window.showInformationMessage('EditLume · 请将单个光标放到非空代码文件中。');
       return;
     }
     const request = new AbortController();
     this.request = { controller: request, origin };
-    const prompt = editPrompt(document.languageId, this.history, candidates);
+    const prompt = editPrompt(document.languageId, history, candidates);
     const reply = await this.runtime.query('nextEdit', prompt, request.signal, manual);
     if (request.signal.aborted || editor !== vscode.window.activeTextEditor || document.version !== version) return;
     this.request = undefined;

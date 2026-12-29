@@ -122,7 +122,8 @@ class HistoryPanel implements vscode.Disposable {
     this.query?.abort();
     const task = this.query = new AbortController();
     const signal = task.signal;
-    const size = Math.max(3, Math.min(500, Math.trunc(vscode.workspace.getConfiguration('gitlume').get('pageSize', 150))));
+    const configured = vscode.workspace.getConfiguration('gitlume').get('pageSize', 150);
+    const size = Number.isInteger(configured) ? Math.max(3, Math.min(500, configured)) : 150;
     this.post({ type: 'busy', loading: true, locating: !!target });
     try {
       // Resolving a typed prefix belongs to the same cancellable query as the history walk.

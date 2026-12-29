@@ -7,6 +7,19 @@ const { reviewDiff, suspectedSecret } = require('../out/ai/diff');
 const { endpoint, secretId, buildPayload, complete } = require('../out/ai/model');
 const { UserError, Cancelled } = require('../out/git/client');
 const { previewHtml, groupsHtml } = require('../out/ai/reviewPage');
+const { validateGroups } = require('../out/commit/split');
+
+test('拆分说明在 JSON 解码后仍须检查当前密钥，不能进入分组预览', async t => {
+  const key = 'test-key-marker';
+  const content = JSON.stringify({groups: [
+    { message: 'ordinary', files: [0] }, { message: 'second ' + key, files: [1] }
+  ]}).replace('test-', '\\u0074est-');
+  const url = await server(t, (_, res) => res.end(JSON.stringify({ choices: [{ message: { content } }] })));
+  const message = await complete(url, key, {}, 2500, new AbortController().signal);
+  assert.throws(() => validateGroups(message, [0, 1], key), error =>
+    error instanceof UserError && !error.message.includes(key) && error.message.includes('凭据'));
+  assert.equal(validateGroups(message, [0, 1], 'unrelated')[1].message, 'second ' + key);
+});
 
 const prefs = {
   excludes:['**/private/**'], maxChars:2400, language:'English', ticket:true,

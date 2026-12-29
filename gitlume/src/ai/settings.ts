@@ -34,6 +34,14 @@ function profiles(): Profile[] {
   return items.map(({ name, baseUrl, model }) => ({ name, baseUrl, model }));
 }
 
+interface KeyChange { id: string; before: string | undefined; value?: string }
+
+function checkProfiles(expected: Profile[]): void {
+  if (JSON.stringify(profiles()) !== JSON.stringify(expected)) {
+    throw new UserError('模型配置已变化，请重新选择。');
+  }
+}
+
 async function input(title: string, value = '', hint?: string): Promise<string> {
   const typed = await vscode.window.showInputBox({
     title, value, placeHolder: hint, ignoreFocusOut: true,
@@ -57,29 +65,80 @@ export class Models {
     return list.find(p => p.name === selected) ?? (list.length === 1 ? list[0] : undefined);
   }
 
-  private async save(list: Profile[], active?: string): Promise<void> {
-    await vscode.workspace.getConfiguration('gitlume').update('ai.profiles', list, vscode.ConfigurationTarget.Global);
-    await this.context.globalState.update(Models.activeKey, active);
+  private async save(list: Profile[], next: Profile[], changes: KeyChange[], active?: string): Promise<void> {
+    const { secrets, globalState } = this.context;
+    const selected = globalState.get<string>(Models.activeKey);
+    const update = (value: unknown) => vscode.workspace.getConfiguration('gitlume')
+      .update('ai.profiles', value, vscode.ConfigurationTarget.Global);
+    const checkKey = async ({ id, before }: KeyChange) => {
+      if (await secrets.get(id) !== before) throw new UserError('密钥已变化，请重新操作。');
+    };
+
+    // Write settings first so a rejected update cannot replace or delete a working key.
+    for (const change of changes) await checkKey(change);
+    checkProfiles(list);
+    const previous = vscode.workspace.getConfiguration('gitlume').inspect('ai.profiles')?.globalValue;
+    const rollback: (() => Promise<void>)[] = [];
+    try {
+      await update(next);
+      rollback.push(async () => {
+        checkProfiles(next);
+        await update(previous);
+      });
+      for (const change of changes) {
+        await checkKey(change);
+        checkProfiles(next);
+        const { id, before, value } = change;
+        if (before === value) continue;
+        if (value === undefined) await secrets.delete(id);
+        else await secrets.store(id, value);
+        // An endpoint change can temporarily clear a previous value in the destination slot.
+        if (change !== changes.at(-1)) {
+          rollback.push(async () => {
+            await checkKey({ id, before: value });
+            checkProfiles(next);
+            if (before === undefined) await secrets.delete(id);
+            else await secrets.store(id, before);
+          });
+        }
+      }
+    } catch (error) {
+      let restored = true;
+      for (const restore of rollback.reverse()) {
+        try { await restore(); }
+        catch { restored = false; }
+      }
+      if (!restored) throw new UserError('保存失败，部分更改无法恢复。请核对模型配置和密钥。');
+      if (error instanceof UserError) throw error;
+      throw new UserError('保存失败，请检查用户设置和密钥存储。');
+    }
+
+    // The model and key are committed together. A selection failure only requires re-selecting.
+    checkProfiles(next);
+    if (globalState.get(Models.activeKey) !== selected) throw new UserError('配置已保存，当前模型选择已变化，请重新选择。');
+    try { await globalState.update(Models.activeKey, active); }
+    catch { throw new UserError('配置已保存，但无法更新当前模型，请重新选择。'); }
   }
 
-  private async edit(profile?: Profile): Promise<Profile> {
-    const list = profiles();
+  private async edit(profile?: Profile, list = profiles()): Promise<Profile> {
+    const original = profile && await this.secret(profile);
     const name = await input('配置名称', profile?.name, '例如 本地模型');
     if (list.some(p => p.name === name && p.name !== profile?.name)) throw new UserError('该配置名称已存在。');
     const baseUrl = await input('OpenAI 兼容的 Base URL', profile?.baseUrl, 'http://localhost:11434/v1');
     const url = endpoint(baseUrl);
     const model = await input('模型名称', profile?.model);
     const updated = { name, baseUrl, model };
-    const unchanged = profile && secretId(updated) === secretId(profile);
+    const id = secretId(updated);
+    const unchanged = profile && id === secretId(profile);
+    const before = unchanged ? original : await this.secret(updated);
     const key = await vscode.window.showInputBox({
       title: `${url} · API Key`, password: true, ignoreFocusOut: true,
       prompt: unchanged ? '留空保留原密钥。可通过「管理模型配置」单独清除。' : '无需鉴权时可留空。密钥单独存入 VS Code 密钥存储。',
     });
     if (key === undefined) throw new Cancelled();
-    if (key.trim()) await this.context.secrets.store(secretId(updated), key.trim());
-    else if (!unchanged) await this.context.secrets.delete(secretId(updated));
-    await this.save([...list.filter(p => p.name !== profile?.name), updated], name);
-    if (profile && !unchanged) await this.context.secrets.delete(secretId(profile));
+    const changes: KeyChange[] = [{ id, before, value: key.trim() || (unchanged ? before : undefined) }];
+    if (profile && !unchanged) changes.push({ id: secretId(profile), before: original });
+    await this.save(list, [...list.filter(p => p.name !== profile?.name), updated], changes, name);
     return updated;
   }
 
@@ -117,15 +176,20 @@ export class Models {
       { title: choose.label });
     if (!picked) return;
     const profile = picked.profile;
-    if (choose.key === 'edit') { await this.edit(profile); return; }
+    if (choose.key === 'edit') { await this.edit(profile, list); return; }
     const remove = choose.key === 'remove';
+    const before = await this.secret(profile);
     const yes = await vscode.window.showWarningMessage(remove ? '删除此模型配置和密钥？' : '清除此配置的密钥？',
       { modal: true, detail: profile.name }, '确认');
     if (!yes) return;
-    await this.context.secrets.delete(secretId(profile));
     if (remove) {
       const current = this.current()?.name;
-      await this.save(list.filter(item => item.name !== profile.name), current === profile.name ? undefined : current);
+      await this.save(list, list.filter(item => item.name !== profile.name), [{ id: secretId(profile), before }],
+        current === profile.name ? undefined : current);
+    } else {
+      if (await this.secret(profile) !== before) throw new UserError('密钥已变化，请重新操作。');
+      checkProfiles(list);
+      await this.context.secrets.delete(secretId(profile));
     }
   }
 }

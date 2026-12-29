@@ -139,6 +139,19 @@ test('incomplete messages and refusal events never turn partial text into edits'
   }
 });
 
+test('discard the bound key in either decoded edit field, including escaped JSON', async t => {
+  const apiKey = 'test-key-marker';
+  const { send } = await serve(t, (res, n) => {
+    const content = JSON.stringify({ edit: {
+      candidateId: 'c1', oldText: n === 1 ? apiKey : 'a', newText: n === 2 ? apiKey : 'b'
+    } }).replace('test-', '\\u0074est-');
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  for (let i = 0; i < 2; i++) await assert.rejects(send({ apiKey }), error =>
+    error instanceof ApiError && !error.message.includes(apiKey) && error.message.includes('API Key'));
+  assert.equal(JSON.parse((await send({ apiKey })).text).edit.newText, 'b');
+});
+
 test('discard echoed credentials even when the text arrives in separate chunks', async t => {
   const apiKey = 'dummy-private-test-key';
   const { send } = await serve(t, (res, n) => {

@@ -16,7 +16,6 @@ export interface Repo extends Repository {
     readonly untrackedChanges: readonly { uri: vscode.Uri }[];
   };
   status(): Promise<void>;
-  commit(message: string, options: { all: false; signCommit?: boolean; useEditor?: boolean }): Promise<void>;
   push(remote: string, refspec: string, setUpstream: boolean): Promise<void>;
   add(paths: string[]): Promise<void>;
   revert(paths: string[]): Promise<void>;

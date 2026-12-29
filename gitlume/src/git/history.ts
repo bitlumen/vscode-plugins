@@ -31,39 +31,11 @@ function parseSummary(fields: string[], start: number): Commit {
     author, time: Number(at) * 1000, subject };
 }
 
-/** With --follow, Git includes a name-status record after each commit. File names are NUL-delimited. */
-export function parseLog(output: string, initialPath?: string): { items: Commit[]; nextPath?: string } {
-  const items: Commit[] = [];
-  const fields = output.split('\0');
-  let path = initialPath;
-  let i = 0;
-  while (i < fields.length) {
-    if (fields[i] === '') { i++; continue; }
-    if (!isId(fields[i])) throw new UserError('Git 历史记录格式无效。');
-    const commit = parseSummary(fields, i);
-    i += 5;
-    if (path !== undefined) {
-      commit.path = path;
-      while (i < fields.length) {
-        const status = fields[i].replace(/^\n/, '');
-        if (!status) { i++; continue; }
-        if (isId(status)) break;
-        if (!/^[ACDMRTUXB]\d*$/.test(status)) throw new UserError('无法解析历史文件状态。');
-        i++;
-        const before = fields[i++];
-        const after = /^[RC]/.test(status) ? fields[i++] : before;
-        if (after === path && before !== after) {
-          commit.previousPath = before;
-          path = before;
-        }
-      }
-    }
-    items.push(commit);
-  }
-  return { items, nextPath: path };
-}
-
-export type Cursor = { offset: number; path?: string; anchor?: string };
+export type Cursor = {
+  offset: number;
+  path?: string;
+  pending?: { items: Commit[]; more: boolean };
+};
 export type LogPage = { items: Commit[]; cursor: Cursor; more: boolean };
 
 async function stagedOrigin(git: Git, path: string, signal?: AbortSignal): Promise<string> {
@@ -72,39 +44,132 @@ async function stagedOrigin(git: Git, path: string, signal?: AbortSignal): Promi
   return parseChanges(raw).find(c => c.after?.path === path)?.before?.path ?? path;
 }
 
+const logArgs = ['log', '--topo-order', '--no-color', '-z', '--encoding=UTF-8', '--format=' + summary];
+
 export async function logPage(git: Git, tips: string[], scope: Scope | undefined, cursor: Cursor,
   count: number, signal?: AbortSignal): Promise<LogPage> {
   if (!tips.length) return { items: [], cursor, more: false };
-  // --skip prevents --follow from observing skipped rename records. Resume at the
-  // look-ahead commit with its historical path instead of skipping that rename.
-  const file = scope && !scope.directory
-    ? cursor.path ?? (scope.revision ? scope.path : await stagedOrigin(git, scope.path, signal)) : undefined;
-  const start = file && cursor.anchor ? [cursor.anchor] : tips;
-  const args = ['log', '--topo-order', '--no-color', '-z', '--encoding=UTF-8', '--format=' + summary,
-    '--skip=' + (file ? 0 : cursor.offset), '--max-count=' + (count + 1)];
-  if (file) args.push('--follow', '--name-status', '-M');
-  args.push('--stdin', '--');
-  if (scope?.path) args.push(checkPath(file ?? scope.path));
-  const output = await git.text(args, { input: start.map(checkOid).join('\n') + '\n', signal });
-  const { items } = parseLog(output, file);
-  const more = items.length > count;
-  const next = more ? items.pop() : undefined;
-  return {
-    items, more,
-    cursor: { offset: cursor.offset + items.length, path: next?.path, anchor: next?.id },
-  };
+  if (!scope || scope.directory) {
+    const args = [...logArgs, '--skip=' + cursor.offset, '--max-count=' + (count + 1), '--stdin', '--'];
+    if (scope?.path) args.push(checkPath(scope.path));
+    const output = await git.text(args, { input: tips.map(checkOid).join('\n') + '\n', signal });
+    const fields = output.split('\0');
+    const items: Commit[] = [];
+    for (let i = 0; i < fields.length;) {
+      if (!fields[i]) { i++; continue; }
+      items.push(parseSummary(fields, i));
+      i += 5;
+    }
+    const more = items.length > count;
+    if (more) items.pop();
+    return { items, more, cursor: { offset: cursor.offset + items.length } };
+  }
+
+  // A single look-ahead commit loses parallel parent chains. Revisit the original
+  // tips and path instead. Amortize the replay with bounded, growing read-ahead.
+  const next = { ...cursor };
+  let pending = cursor.pending;
+  if (!pending || (pending.items.length < count && pending.more)) {
+    const limit = Math.max(count, Math.min(cursor.offset, 2048));
+    const items: Commit[] = [];
+    let bytes = 0;
+    let more = false;
+    await walkCommits(git, tips, next, scope, signal, item => {
+      if (items.length >= count && (items.length >= limit || bytes >= 2 * 1024 * 1024)) {
+        more = true;
+        return false;
+      }
+      bytes += Buffer.byteLength(item.subject) + Buffer.byteLength(item.author) + Buffer.byteLength(item.path ?? '');
+      if (bytes > 16 * 1024 * 1024) throw new UserError('Git 输出超出大小限制，请缩小范围。');
+      items.push(item);
+      return true;
+    });
+    pending = { items, more };
+  }
+  const items = pending.items.slice(0, count);
+  next.offset += items.length;
+  next.pending = { items: pending.items.slice(count), more: pending.more };
+  return { items, cursor: next, more: next.pending.items.length > 0 || next.pending.more };
 }
 
-/** A single traversal for a distant target. Decode UTF-8 and NUL-delimited fields across arbitrary pipe boundaries. */
-export async function walkCommits(git: Git, tips: string[], offset: number, directory: string | undefined,
-  signal: AbortSignal, visit: (item: Commit) => boolean): Promise<void> {
+/** Read a NUL-delimited summary and its optional name-status records across pipe boundaries. */
+function logReader(path: string | undefined, visit: (item: Commit) => boolean) {
+  const fields: string[] = [];
+  let item: Commit | undefined;
+  let changed = false;
+  let pathsLeft = 0;
+  let before: string | undefined;
+  function flush(): boolean {
+    // -c also prints empty merge headers. Only a combined change belongs in
+    // the file history; the parents already describe inherited content.
+    const keepGoing = !item || (path !== undefined && !changed) || visit(item);
+    item = undefined;
+    changed = false;
+    return keepGoing;
+  }
+  function field(value: string): boolean {
+    if (pathsLeft) {
+      pathsLeft--;
+      if (pathsLeft) before = value;
+      else {
+        if (item && before && value === path && before !== path) {
+          item.previousPath = before;
+          path = before;
+        }
+        before = undefined;
+      }
+      return true;
+    }
+    if (!value && !fields.length) return true;
+    if (item) {
+      if (!isId(value)) {
+        const status = value.replace(/^\n/, '');
+        if (!/^[ACDMRTUXB]+\d*$/.test(status)) throw new UserError('无法解析历史文件状态。');
+        // Combined merge statuses (e.g. MM) have one path, ordinary renames two.
+        pathsLeft = /^[RC]\d*$/.test(status) ? 2 : 1;
+        changed = true;
+        return true;
+      }
+      if (!flush()) return false;
+    }
+    fields.push(value);
+    if (fields.length < 5) return true;
+    item = parseSummary(fields, 0);
+    fields.length = 0;
+    if (path === undefined) return flush();
+    item.path = path;
+    return true;
+  }
+  function finish(): void {
+    if (fields.length || pathsLeft) throw new UserError('Git 历史记录格式无效。');
+    flush();
+  }
+  return { field, finish };
+}
+
+export async function walkCommits(git: Git, tips: string[], cursor: Cursor, scope: Scope | undefined,
+  signal: AbortSignal | undefined, visit: (item: Commit) => boolean): Promise<void> {
   if (!tips.length) return;
-  const args = ['log', '--topo-order', '--no-color', '-z', '--encoding=UTF-8', '--format=' + summary,
-    '--skip=' + offset, '--stdin', '--'];
-  if (directory) args.push(checkPath(directory));
+  const args = [...logArgs];
+  const file = scope && !scope.directory;
+  let skip = 0;
+  if (file) {
+    cursor.path ??= scope.revision ? scope.path : await stagedOrigin(git, scope.path, signal);
+    // --skip would hide the rename records required by --follow. Decode them
+    // before counting output rows, including combined diffs for resolved merges.
+    skip = cursor.offset;
+    args.push('--follow', '-M', '-c', '--name-status');
+  } else args.push('--skip=' + cursor.offset);
+  args.push('--stdin', '--');
+  if (scope?.path) args.push(checkPath(cursor.path ?? scope.path));
+  const reader = logReader(cursor.path, item => {
+    if (!skip) return visit(item);
+    skip--;
+    return true;
+  });
   const decoder = new StringDecoder('utf8');
   let tail = '';
-  let fields: string[] = [];
+  let stopped = false;
   await git.raw(args, {
     input: tips.map(checkOid).join('\n') + '\n', signal, timeout: 120_000,
     onChunk(chunk) {
@@ -112,25 +177,33 @@ export async function walkCommits(git: Git, tips: string[], offset: number, dire
       tail = parts.pop()!;
       if (tail.length > 2 * 1024 * 1024) throw new UserError('单条提交信息过长，无法继续读取。');
       for (const part of parts) {
-        fields.push(part);
-        if (fields.length === 5) {
-          const item = parseSummary(fields, 0);
-          fields = [];
-          if (!visit(item)) return false;
-        }
+        if (!reader.field(part)) { stopped = true; return false; }
       }
       return true;
     },
   });
+  if (!stopped) {
+    if (tail || decoder.end()) throw new UserError('Git 历史记录格式无效。');
+    reader.finish();
+  }
 }
 
 export async function pathMatches(git: Git, tips: string[], scope: Scope, signal?: AbortSignal): Promise<Set<string>> {
   if (!tips.length || !scope.path) return new Set();
   const tracked = scope.directory ? scope.path : await stagedOrigin(git, scope.path, signal);
-  const args = ['log', '--format=%H', '--no-color'];
-  // A graph filter may also point at a directory. Only follow actual files.
-  if (!scope.directory && await entryAt(git, tips[0], tracked, signal)) args.push('--follow', '-M');
-  args.push('--stdin', '--', checkPath(tracked));
+  // Use exactly the same combined merge and rename handling as file history.
+  if (!scope.directory && await entryAt(git, tips[0], tracked, signal)) {
+    const matches = new Set<string>();
+    let bytes = 0;
+    await walkCommits(git, tips, { offset: 0, path: tracked }, scope, signal, item => {
+      bytes += item.id.length + 1;
+      if (bytes > 32 * 1024 * 1024) throw new UserError('Git 输出超出大小限制，请缩小范围。');
+      matches.add(item.id);
+      return true;
+    });
+    return matches;
+  }
+  const args = ['log', '--format=%H', '--no-color', '--stdin', '--', checkPath(tracked)];
   const data = await git.text(args, { input: tips.map(checkOid).join('\n') + '\n', signal, maxBytes: 32 * 1024 * 1024 });
   return new Set(data.split('\n').filter(Boolean));
 }

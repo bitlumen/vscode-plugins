@@ -37,6 +37,38 @@ test('avoids duplicating existing text and keeps nested closing delimiters', () 
   assert.equal(cleanCompletion(' = 1;', at('let n', ' = 1;\nconsole.log(n);'), 8), '');
 });
 
+test('brackets inside strings and comments cannot close a nested call', () => {
+  const ctx = at('f(', ');');
+  for (const text of ['g(")")', 'g("\\")")', "g(')')", 'g(/* ) */ 2)', 'g(1 // )\n)']) {
+    const result = cleanCompletion(text, ctx, 8);
+    assert.equal(result, text);
+    assert.doesNotThrow(() => new Function(ctx.prefix + result + ctx.suffix));
+  }
+  assert.equal(cleanCompletion('g(")"))', ctx, 8), 'g(")")');
+  assert.equal(cleanCompletion('a["]"]', at('f[', ']'), 8), 'a["]"]');
+  assert.equal(cleanCompletion('{key: "}"}', at('{', '}'), 8), '{key: "}"}');
+  assert.equal(cleanCompletion('this.#value)', ctx, 8), 'this.#value');
+  assert.equal(cleanCompletion('a // b)', { ...ctx, language: 'python' }, 8), 'a // b');
+  assert.equal(cleanCompletion('g(a # )\n)', { ...ctx, language: 'python' }, 8), 'g(a # )\n)');
+});
+
+test('suffix deduplication carries string, escape and comment state across the cursor', () => {
+  for (const [prefix, raw, expected] of [
+    ['f("', 'value")', 'value"'],
+    ['f("a', 'bc");', 'bc"'],
+    ['f("a\\', '"b")', '"b"'],
+    ['f("a', 'b" + g(")")', 'b" + g(")")'],
+    ['f(/* ', '(" */ value)', '(" */ value'],
+    ['f(// ', '(" \nvalue)', '(" \nvalue'],
+  ]) {
+    const ctx = at(prefix, ');');
+    const result = cleanCompletion(raw, ctx, 8);
+    assert.equal(result, expected, prefix + raw);
+    assert.doesNotThrow(() => new Function(prefix + result + ctx.suffix));
+  }
+  assert.equal(cleanCompletion('value)', at('f("', ')");'), 8), 'value)');
+});
+
 test('keeps prose, malformed fences, empty and binary output out of the editor', () => {
   const ctx = at('const x = ');
   for (const output of ['Sure, here is the answer', "Here's some code:", '以下是补全', '42;\0', '   ',

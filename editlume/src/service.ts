@@ -70,7 +70,9 @@ export class Service implements Runtime, vscode.Disposable {
     if (this.paused || !this.connections.has(role) || !vscode.workspace.isTrusted || doc.isClosed ||
         !['file', 'untitled', 'vscode-remote'].includes(doc.uri.scheme)) return false;
     if (doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end) > 300000) return false;
-    return !this.exclude(doc.uri.path) && !this.exclude(vscode.workspace.asRelativePath(doc.uri, false));
+    // A UNC server lives in the URI authority, outside both path and workspace-relative names.
+    return !this.exclude(doc.uri.path) && (doc.uri.scheme !== 'file' || !this.exclude(doc.uri.fsPath)) &&
+      !this.exclude(vscode.workspace.asRelativePath(doc.uri, false));
   }
 
   busy(role: Role): boolean { return this.active.has(role); }
@@ -103,6 +105,9 @@ export class Service implements Runtime, vscode.Disposable {
     try {
       const apiKey = boundKey(await this.secrets.get(secretId(role)), config.endpoint);
       if (combined.aborted) return;
+      if (role === 'nextEdit' && apiKey && prompt.user.includes(JSON.stringify(apiKey).slice(1, -1))) {
+        throw new ConfigError('编辑上下文可能含有当前 API Key，已停止发送。');
+      }
       if (!apiKey && !isLoopback(new URL(config.endpoint))) {
         throw new ConfigError('请为当前地址设置 API Key。');
       }

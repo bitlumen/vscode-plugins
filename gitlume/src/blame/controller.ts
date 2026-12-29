@@ -1,10 +1,11 @@
 import * as vscode from 'vscode';
+import { relative } from 'node:path';
 import { Cancelled, UserError, gitPath } from '../git/client';
 import { contextFor, type Context, report } from '../git/repositories';
 import type { HistoryPanels } from '../history/panel';
-import { type Attribution, type LineRange, blame, label, requiredRange } from './model';
+import { type Attribution, type LineRange, blame, label, requiredRanges } from './model';
 
-type Cache = { file: string; version: number; head?: string; ctx: Context; range: LineRange; lines: Map<number, Attribution> };
+type Cache = { file: string; version: number; head?: string; ctx: Context; ranges: LineRange[]; lines: Map<number, Attribution> };
 type Watch = {
   whole: boolean; cache?: Cache; timer?: NodeJS.Timeout; task?: AbortController;
   repository?: vscode.Disposable;
@@ -13,6 +14,12 @@ type Watch = {
 function current(editor: vscode.TextEditor | undefined): vscode.TextEditor {
   if (!editor || editor.document.uri.scheme !== 'file') throw new UserError('请先打开工作树中的文本文件。');
   return editor;
+}
+
+function staged(ctx: Context, file: vscode.Uri): boolean {
+  const changes: readonly { uri: vscode.Uri; originalUri?: vscode.Uri; renameUri?: vscode.Uri }[] = ctx.repo.state.indexChanges;
+  return changes.some(change => [change.uri, change.originalUri, change.renameUri]
+    .some(uri => uri && relative(file.fsPath, uri.fsPath) === ''));
 }
 
 export class BlameController implements vscode.Disposable {
@@ -189,29 +196,32 @@ export class BlameController implements vscode.Disposable {
     const cursor = editor.selection.active.line;
     const visible = editor.visibleRanges.map(r => ({ start: r.start.line, end: r.end.line }));
     const whole = watch.whole && !single;
-    const range = requiredRange(doc.lineCount, visible, cursor, whole);
     const cached = watch.cache;
-    const needed = whole && visible.length ? visible : [{start: cursor, end: cursor}];
+    const needed = whole && visible.length ? visible : [{ start: cursor, end: cursor }];
     if (cached && cached.version === version && cached.head === cached.ctx.repo.state.HEAD?.commit &&
-        needed.every(part => cached.range.start <= part.start && cached.range.end >= part.end)) return cached;
+        needed.every(part => cached.ranges.some(range => range.start <= part.start && range.end >= part.end))) return cached;
+    const ranges = requiredRanges(doc.lineCount, needed);
     watch.task?.abort();
     const task = watch.task = new AbortController();
     const ctx = await contextFor(doc.uri);
     if (task.signal.aborted || version !== doc.version) throw new Cancelled();
     const file = gitPath(ctx.git.root, doc.uri.fsPath);
     const head = ctx.repo.state.HEAD?.commit;
+    // The Git API reports paths but not index blob IDs. A staged file may be
+    // re-staged without changing its status, or disappear from the index list.
+    const wasStaged = staged(ctx, doc.uri);
     watch.repository?.dispose();
     watch.repository = ctx.repo.state.onDidChange(() => {
-      if (head !== ctx.repo.state.HEAD?.commit) this.invalidate(editor, watch);
+      if (head !== ctx.repo.state.HEAD?.commit || wasStaged || staged(ctx, doc.uri)) this.invalidate(editor, watch);
     });
-    const lines = await blame(ctx.git, file, doc.getText(), range, task.signal);
+    const lines = await blame(ctx.git, file, doc.getText(), ranges, task.signal);
     if (task.signal.aborted || version !== doc.version || head !== ctx.repo.state.HEAD?.commit) throw new Cancelled();
-    return watch.cache = { ctx, file, range, version, head, lines };
+    return watch.cache = { ctx, file, ranges, version, head, lines };
   }
 
   private async render(editor: vscode.TextEditor, watch: Watch): Promise<void> {
     const data = await this.read(editor, watch);
-    if (data.version !== editor.document.version || watch !== this.watchers.get(editor)) return;
+    if (data !== watch.cache || data.version !== editor.document.version || watch !== this.watchers.get(editor)) return;
     const options: vscode.DecorationOptions[] = [];
     const add = (value: Attribution, line: number) => {
       const range = editor.document.lineAt(line).range;

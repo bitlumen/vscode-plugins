@@ -1,6 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { recordEdit, candidatesFor, editPrompt, parseEdit, wouldUndo } = require('../out/edits');
+const { recordEdit, candidatesFor, editPrompt, looksSensitive, parseEdit, wouldUndo } = require('../out/edits');
+
+test('credential detection distinguishes literal values from ordinary source identifiers', () => {
+  for (const code of ['token: CancellationToken,', 'const token = options.token;', "const route = 'task-management-page';"]) {
+    assert.equal(looksSensitive(code), false, code);
+  }
+  for (const code of ['token: "fixture-value"', 'API_KEY=fixture-key-123', 'Bearer placeholder-token',
+    '-----BEGIN PRIVATE KEY-----', 'sk-' + 'mock'.repeat(5)]) assert.equal(looksSensitive(code), true);
+});
 
 const change = (start, oldText, newText) => ({ start, oldText, newText });
 const answer = (oldText, newText, candidateId = 'c1') =>
