@@ -1,0 +1,212 @@
+{
+  "name": "gitlume",
+  "displayName": "GitLume",
+  "publisher": "bitlumen",
+  "description": "查看 Git 提交图、文件与目录历史，追溯代码归属，使用自定义 AI 模型编写提交信息。",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "SCM Providers"
+  ],
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "gitlume.showRepository",
+        "category": "GitLume",
+        "title": "查看仓库概览",
+        "icon": "$(repo)"
+      },
+      {
+        "command": "gitlume.showHistory",
+        "category": "GitLume",
+        "title": "查看 Git 历史",
+        "icon": "$(history)"
+      },
+      {
+        "command": "gitlume.folderHistory",
+        "category": "GitLume",
+        "title": "查看目录历史",
+        "icon": "$(folder-open)"
+      },
+      {
+        "command": "gitlume.openGraph",
+        "category": "GitLume",
+        "title": "打开提交图",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "gitlume.locateInGraph",
+        "category": "GitLume",
+        "title": "在提交图中查看",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "gitlume.findCommit",
+        "category": "GitLume",
+        "title": "按提交 ID 定位",
+        "icon": "$(search)"
+      },
+      {
+        "command": "gitlume.toggleFileBlame",
+        "category": "GitLume",
+        "title": "切换整文件代码归属",
+        "icon": "$(person)"
+      },
+      {
+        "command": "gitlume.toggleLineBlame",
+        "category": "GitLume",
+        "title": "切换当前行代码归属",
+        "icon": "$(comment)"
+      },
+      {
+        "command": "gitlume.lineHistory",
+        "category": "GitLume",
+        "title": "查看当前行对应提交",
+        "icon": "$(history)"
+      },
+      {
+        "command": "gitlume.lineGraph",
+        "category": "GitLume",
+        "title": "在提交图中定位当前行",
+        "icon": "$(git-commit)"
+      }
+    ],
+    "menus": {
+      "scm/title": [
+        {
+          "command": "gitlume.openGraph",
+          "when": "scmProvider == git",
+          "group": "navigation@80"
+        },
+        {
+          "command": "gitlume.showRepository",
+          "when": "scmProvider == git",
+          "group": "gitlume@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "gitlume.showHistory",
+          "when": "resourceScheme == file",
+          "group": "gitlume@1"
+        },
+        {
+          "command": "gitlume.locateInGraph",
+          "when": "resourceScheme == file",
+          "group": "gitlume@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "gitlume.showHistory",
+          "when": "resourceScheme == file",
+          "group": "gitlume@1"
+        },
+        {
+          "command": "gitlume.locateInGraph",
+          "when": "resourceScheme == file",
+          "group": "gitlume@2"
+        },
+        {
+          "command": "gitlume.toggleFileBlame",
+          "group": "navigation@78",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "gitlume.toggleLineBlame",
+          "group": "gitlume@3",
+          "when": "resourceScheme == file"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "gitlume.showHistory",
+          "when": "resourceScheme == file",
+          "group": "gitlume@1"
+        },
+        {
+          "command": "gitlume.locateInGraph",
+          "when": "resourceScheme == file",
+          "group": "gitlume@2"
+        },
+        {
+          "command": "gitlume.lineHistory",
+          "group": "gitlume@3",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "gitlume.lineGraph",
+          "group": "gitlume@4",
+          "when": "resourceScheme == file"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "GitLume",
+      "properties": {
+        "gitlume.pageSize": {
+          "type": "integer",
+          "default": 150,
+          "minimum": 3,
+          "maximum": 500,
+          "description": "每次滚动加载的提交数量。"
+        },
+        "gitlume.blame.currentLine": {
+          "type": "boolean",
+          "default": false,
+          "description": "自动显示当前行的作者、日期和提交摘要。启用前可关闭内置 Git 的行尾注释以避免重复。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . && vue-tsc -p webview --noEmit && node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "test": "npm run compile && node --test test/*.test.cjs",
+    "test:ui": "npm run compile && node --test test/ui.cjs",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/picomatch": "4.0.3",
+    "@types/vscode": "1.95.0",
+    "@vitejs/plugin-vue": "6.1.2",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "picomatch": "4.0.7",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "vue": "3.5.48",
+    "vue-tsc": "3.4.5"
+  },
+  "keywords": [
+    "git",
+    "graph",
+    "history",
+    "blame",
+    "diff",
+    "commit",
+    "AI"
+  ],
+  "files": [
+    "dist/extension.js",
+    "dist/ui/main.js",
+    "dist/ui/main.css",
+    "dist/THIRD_PARTY_NOTICES.txt"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ]
+}

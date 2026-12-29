@@ -1,0 +1,230 @@
+import * as vscode from 'vscode';
+import * as path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { Cancelled, UserError, checkAbort, checkPath } from '../git/client';
+import { ensureOpen, keyOf, report, type Context } from '../git/repositories';
+import { changePath, touches, type Scope } from '../git/types';
+import { HistoryDocuments } from './documents';
+import type { Request, Selection, Update } from './protocol';
+import { Timeline } from './timeline';
+
+export class HistoryPanels implements vscode.Disposable {
+  private readonly panels = new Map<string, HistoryPanel>();
+  private readonly documents = new HistoryDocuments();
+
+  constructor(private readonly extensionUri: vscode.Uri) {}
+
+  open(ctx: Context, scope?: Scope, target?: string, highlight?: string): void {
+    ensureOpen(ctx);
+    const key = JSON.stringify([keyOf(ctx), scope?.path, scope?.directory]);
+    const existing = this.panels.get(key);
+    if (existing) {
+      existing.reveal(target, highlight);
+      return;
+    }
+    this.panels.set(key, new HistoryPanel(this, this.documents, ctx, scope, this.extensionUri,
+      () => this.panels.delete(key), target, highlight));
+  }
+
+  dispose(): void {
+    for (const panel of this.panels.values()) panel.dispose();
+    this.documents.dispose();
+  }
+}
+
+class HistoryPanel implements vscode.Disposable {
+  private readonly panel: vscode.WebviewPanel;
+  private readonly subscriptions: vscode.Disposable[] = [];
+  private lifetime = new AbortController();
+  private query?: AbortController;
+  private selection?: AbortController;
+  private active?: Selection;
+  private timeline?: Timeline;
+  private started = false;
+  private head: string | undefined;
+
+  constructor(
+    private readonly owner: HistoryPanels, private readonly documents: HistoryDocuments,
+    private readonly ctx: Context, private readonly scope: Scope | undefined,
+    extensionUri: vscode.Uri, closed: () => void, private target?: string, private highlight?: string,
+  ) {
+    const root = vscode.Uri.joinPath(extensionUri, 'dist', 'ui');
+    const label = scope ? '历史 · ' + (path.posix.basename(scope.path) || path.basename(ctx.git.root))
+      : 'Git Graph · ' + path.basename(ctx.git.root);
+    this.panel = vscode.window.createWebviewPanel('gitlume.timeline', label, vscode.ViewColumn.Active, {
+      enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [root],
+    });
+    const web = this.panel.webview;
+    const nonce = randomBytes(20).toString('hex');
+    const uri = (file: string) => web.asWebviewUri(vscode.Uri.joinPath(root, file));
+    this.head = ctx.repo.state.HEAD?.commit;
+    this.subscriptions.push(
+      web.onDidReceiveMessage((request: Request) => {
+        void this.receive(request).catch(error => {
+          if (error instanceof Cancelled || this.lifetime.signal.aborted) return;
+          this.post({ type: 'notice', message: error instanceof UserError ? error.message : '无法完成操作，请刷新后重试。' });
+        });
+      }),
+      ctx.api.onDidCloseRepository(repo => {
+        if (repo.rootUri.toString() === keyOf(ctx)) this.panel.dispose();
+      }),
+      ctx.repo.state.onDidChange(() => {
+        const head = ctx.repo.state.HEAD?.commit;
+        if (this.head !== head) {
+          this.head = head;
+          this.post({ type: 'stale' });
+        }
+      }),
+      this.panel.onDidDispose(() => {
+        this.lifetime.abort();
+        this.query?.abort();
+        this.selection?.abort();
+        this.subscriptions.forEach(item => item.dispose());
+        closed();
+      }),
+    );
+    web.html = `<!doctype html><html lang="zh-CN"><head>
+      <meta charset="utf-8">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <link rel="stylesheet" href="${uri('main.css')}">
+      </head><body><div id="app"></div><script nonce="${nonce}" src="${uri('main.js')}"></script></body></html>`;
+  }
+
+  dispose(): void { this.panel.dispose(); }
+
+  reveal(target?: string, highlight?: string): void {
+    this.panel.reveal();
+    this.target = target;
+    const changed = highlight !== undefined && highlight !== this.highlight;
+    if (highlight !== undefined) this.highlight = highlight;
+    if (!this.started) return;
+    if (changed) void this.load('reset', '', target).catch(report);
+    else if (target) void this.load('locate', undefined, target).catch(report);
+  }
+
+  private post(message: Update): void {
+    if (!this.lifetime.signal.aborted) void this.panel.webview.postMessage(message);
+  }
+
+  private async load(kind: 'reset' | 'more' | 'locate' | 'filter', ref?: string, target?: string): Promise<void> {
+    if (kind === 'more' && (this.query || !this.timeline?.more)) return;
+    this.query?.abort();
+    const task = this.query = new AbortController();
+    const signal = task.signal;
+    const size = Math.max(3, Math.min(500, Math.trunc(vscode.workspace.getConfiguration('gitlume').get('pageSize', 150))));
+    this.post({ type: 'busy', loading: true, locating: !!target });
+    try {
+      let list = this.timeline;
+      if (!list || kind === 'reset' || kind === 'filter') {
+        list = await Timeline.create(this.ctx.git, this.scope, ref ?? list?.ref ?? '', this.highlight, signal,
+          kind === 'filter' ? list?.view : undefined);
+        checkAbort(signal);
+        this.selection?.abort();
+        this.active = undefined;
+        this.timeline = list;
+        this.post({ type: 'init', info: {
+          graph: !this.scope, repo: path.basename(this.ctx.git.root), scope: this.scope,
+          branch: list.view.branch, ref: list.ref, refs: list.view.refs, highlight: this.highlight,
+        } });
+      }
+      do {
+        if (target && list.rows.has(target)) break;
+        const items = await list.page(target && list.rows.size ? Math.max(500, size) : size, signal);
+        checkAbort(signal);
+        this.post({ type: 'page', items, more: list.more });
+        if (!items.length && !list.rows.size) {
+          this.post({ type: 'notice', message: !list.tips.length ? '仓库还没有可用的提交。'
+            : '当前路径没有提交记录，文件可能尚未被 Git 跟踪。' });
+        }
+      } while (target && !list.rows.has(target) && list.more);
+      if (target) {
+        if (list.rows.has(target)) this.post({ type: 'focus', id: target });
+        else this.post({ type: 'notice', message: '当前范围内没有该提交。', target: list.ref ? target : undefined });
+      }
+    } finally {
+      if (this.query === task) {
+        this.query = undefined;
+        this.post({ type: 'busy', loading: false, locating: false });
+      }
+    }
+  }
+
+  private async receive(msg: Request): Promise<void> {
+    if (!msg || typeof msg.type !== 'string') return;
+    ensureOpen(this.ctx);
+    if (msg.type === 'ready') {
+      if (this.started) return;
+      this.started = true;
+      return this.load('reset', '', this.target);
+    }
+    if (msg.type === 'cancel') {
+      this.query?.abort();
+      return;
+    }
+    if (msg.type === 'refresh') return this.load('reset');
+    if (msg.type === 'more') return this.load('more');
+    const list = this.timeline;
+    if (!list) return;
+    if (msg.type === 'branch' && !this.scope && (!msg.ref || list.view.refs.some(r => r.full === msg.ref))) {
+      return this.load('filter', msg.ref);
+    }
+    if (msg.type === 'choosePath' && !this.scope) {
+      const value = await vscode.window.showInputBox({
+        title: '高亮涉及此路径的提交', value: this.highlight ?? '',
+        prompt: '输入仓库相对路径，目录和文件均可。留空清除。',
+        placeHolder: 'src/components',
+      });
+      if (value === undefined || this.lifetime.signal.aborted) return;
+      const normalized = process.platform === 'win32' ? value.replace(/\\/g, '/') : value;
+      this.highlight = checkPath(normalized.replace(/\/$/, '')) || undefined;
+      return this.load('filter');
+    }
+    if (msg.type === 'clearPath' && !this.scope) {
+      this.highlight = undefined;
+      return this.load('filter');
+    }
+    if (!('id' in msg) || typeof msg.id !== 'string') return;
+    if (msg.type === 'locate' && /^[a-f0-9]{7,64}$/i.test(msg.id)) {
+      const id = await this.ctx.git.text(['rev-parse', '--verify', '--quiet', msg.id + '^{commit}'],
+        { signal: this.lifetime.signal, allow: [1] });
+      if (!id) throw new UserError('提交 ID 不存在或不唯一。');
+      return this.load(msg.all ? 'reset' : 'locate', msg.all ? '' : undefined, id);
+    }
+    const item = list.rows.get(msg.id);
+    if (!item) return;
+    switch (msg.type) {
+      case 'select': {
+        if (msg.base !== undefined && typeof msg.base !== 'string') return;
+        this.selection?.abort();
+        this.active = undefined;
+        const controller = this.selection = new AbortController();
+        const value = await list.select(msg.id, msg.base, controller.signal);
+        checkAbort(controller.signal);
+        this.active = value;
+        this.post({ type: 'detail', value });
+        break;
+      }
+      case 'copy':
+        await vscode.env.clipboard.writeText(item.id);
+        break;
+      case 'graph':
+        this.owner.open(this.ctx, undefined, item.id, this.scope?.path);
+        break;
+      case 'change': {
+        const current = this.active;
+        if (!current || current.commit.id !== item.id || msg.base !== current.base || !Number.isInteger(msg.index)) return;
+        const change = msg.index === -1 ? current.pair : current.changes[msg.index];
+        if (!change) return;
+        if (msg.action === 'history') {
+          this.owner.open(this.ctx, { path: changePath(change), directory: false }, item.id);
+        } else if (['view', 'diff', 'work'].includes(msg.action)) {
+          const work = this.scope && !this.scope.directory && touches(change, this.scope, item)
+            ? this.scope.path : undefined;
+          await this.documents.open(this.ctx.git, change, current.base, item.id, msg.action, work, this.lifetime.signal);
+        }
+        break;
+      }
+    }
+  }
+}
