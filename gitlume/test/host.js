@@ -19,6 +19,7 @@ async function waitFor(probe,label) {
 exports.run = async function() {
   try {
     const root = vscode.workspace.workspaceFolders[0].uri;
+    const secondRoot = vscode.workspace.workspaceFolders[1].uri;
     const extension = vscode.extensions.getExtension('bitlumen.gitlume');
     assert.ok(extension);
     if (process.env.GITLUME_INSTALLED_TEST) {
@@ -31,9 +32,12 @@ exports.run = async function() {
     report('VS Code ' + vscode.version + ', registered commands: ' + extension.packageJSON.contributes.commands.length);
     const git = (await vscode.extensions.getExtension('vscode.git').activate()).getAPI(1);
     const repo = await waitFor(()=>git.getRepository(root)?.state.indexChanges.length === 1 && git.getRepository(root),'Git repository');
+    const other = await waitFor(()=>git.getRepository(secondRoot)?.state.HEAD?.name === 'second-worktree' && git.getRepository(secondRoot),'second repository');
+    await command('showRepository',{rootUri:secondRoot});
+    await waitFor(()=>vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='output' && doc.getText().includes('second-worktree')),'second repo overview');
     await command('showRepository',{rootUri:root});
     await waitFor(()=>vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='output' && doc.getText().includes('已暂存  1 项')),'overview');
-    report('Repository overview loaded');
+    report('SCM commands target the selected repository in a multi-root workspace');
     const file = vscode.Uri.joinPath(root,'src/view.ts');
     const doc = await vscode.workspace.openTextDocument(file);
     const editor = await vscode.window.showTextDocument(doc, {preview:false});
@@ -64,6 +68,15 @@ exports.run = async function() {
     await request;
     assert.equal(repo.inputBox.value,'manual draft');
     report('Cancelled AI preview retained manual input');
+    other.inputBox.value='second draft';
+    const switched = command('generateMessage',{rootUri:root});
+    await waitFor(()=>tabs().some(tab=>tab.label.includes('发送前预览')), 'second AI review');
+    await vscode.window.showTextDocument(vscode.Uri.joinPath(secondRoot,'src/view.ts'));
+    await waitFor(()=>!tabs().some(tab=>tab.label.includes('发送前预览')), 'cancellation on repository switch');
+    await switched;
+    assert.equal(repo.inputBox.value,'manual draft');
+    assert.equal(other.inputBox.value,'second draft');
+    report('Same-name file in another worktree cancels pending review without overwriting either draft');
     report('PASS');
   } catch (e) {
     report(e.stack);

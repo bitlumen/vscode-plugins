@@ -419,6 +419,7 @@
     "watch": "node scripts/build.mjs --watch",
     "test": "npm run compile && node --test test/*.test.cjs",
     "test:ui": "npm run compile && node --test test/ui.cjs",
+    "test:large": "npm run compile && node --test test/large.cjs",
     "vscode:prepublish": "npm run compile",
     "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links",
     "test:host": "npm run compile && node scripts/test-host.cjs",

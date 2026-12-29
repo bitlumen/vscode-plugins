@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import { Git, checkOid, checkPath, UserError } from './client';
 import type { Change, Commit, Detail, Entry, Reference, Scope, Snapshot } from './types';
 
@@ -65,12 +66,19 @@ export function parseLog(output: string, initialPath?: string): { items: Commit[
 export type Cursor = { offset: number; path?: string; anchor?: string };
 export type LogPage = { items: Commit[]; cursor: Cursor; more: boolean };
 
+async function stagedOrigin(git: Git, path: string, signal?: AbortSignal): Promise<string> {
+  const raw = await git.text(['diff', '--cached', '--raw', '--no-abbrev', '-z', '--no-ext-diff',
+    '--no-textconv', '-M', '--diff-filter=R', '--'], { signal });
+  return parseChanges(raw).find(c => c.after?.path === path)?.before?.path ?? path;
+}
+
 export async function logPage(git: Git, tips: string[], scope: Scope | undefined, cursor: Cursor,
   count: number, signal?: AbortSignal): Promise<LogPage> {
   if (!tips.length) return { items: [], cursor, more: false };
   // --skip prevents --follow from observing skipped rename records. Resume at the
   // look-ahead commit with its historical path instead of skipping that rename.
-  const file = scope && !scope.directory ? cursor.path ?? scope.path : undefined;
+  const file = scope && !scope.directory
+    ? cursor.path ?? (scope.revision ? scope.path : await stagedOrigin(git, scope.path, signal)) : undefined;
   const start = file && cursor.anchor ? [cursor.anchor] : tips;
   const args = ['log', '--topo-order', '--no-color', '-z', '--encoding=UTF-8', '--format=' + summary,
     '--skip=' + (file ? 0 : cursor.offset), '--max-count=' + (count + 1)];
@@ -87,9 +95,42 @@ export async function logPage(git: Git, tips: string[], scope: Scope | undefined
   };
 }
 
+/** A single traversal for a distant target. Decode UTF-8 and NUL-delimited fields across arbitrary pipe boundaries. */
+export async function walkCommits(git: Git, tips: string[], offset: number, directory: string | undefined,
+  signal: AbortSignal, visit: (item: Commit) => boolean): Promise<void> {
+  if (!tips.length) return;
+  const args = ['log', '--topo-order', '--no-color', '-z', '--encoding=UTF-8', '--format=' + summary,
+    '--skip=' + offset, '--stdin', '--'];
+  if (directory) args.push(checkPath(directory));
+  const decoder = new StringDecoder('utf8');
+  let tail = '';
+  let fields: string[] = [];
+  await git.raw(args, {
+    input: tips.map(checkOid).join('\n') + '\n', signal, timeout: 120_000,
+    onChunk(chunk) {
+      const parts = (tail + decoder.write(chunk)).split('\0');
+      tail = parts.pop()!;
+      if (tail.length > 2 * 1024 * 1024) throw new UserError('单条提交信息过长，无法继续读取。');
+      for (const part of parts) {
+        fields.push(part);
+        if (fields.length === 5) {
+          const item = parseSummary(fields, 0);
+          fields = [];
+          if (!visit(item)) return false;
+        }
+      }
+      return true;
+    },
+  });
+}
+
 export async function pathMatches(git: Git, tips: string[], scope: Scope, signal?: AbortSignal): Promise<Set<string>> {
   if (!tips.length || !scope.path) return new Set();
-  const args = ['log', '--format=%H', '--no-color', '--stdin', '--', checkPath(scope.path)];
+  const tracked = scope.directory ? scope.path : await stagedOrigin(git, scope.path, signal);
+  const args = ['log', '--format=%H', '--no-color'];
+  // A graph filter may also point at a directory. Only follow actual files.
+  if (!scope.directory && await entryAt(git, tips[0], tracked, signal)) args.push('--follow', '-M');
+  args.push('--stdin', '--', checkPath(tracked));
   const data = await git.text(args, { input: tips.map(checkOid).join('\n') + '\n', signal, maxBytes: 32 * 1024 * 1024 });
   return new Set(data.split('\n').filter(Boolean));
 }
@@ -119,6 +160,32 @@ export async function changesBetween(git: Git, base: string, id: string, signal?
   const raw = await git.text(['diff-tree', '--no-commit-id', '--no-ext-diff', '--no-textconv', '--raw', '-r',
     '-z', '--no-abbrev', '-M', ...compare, '--'], { signal, maxBytes: 32 * 1024 * 1024 });
   return parseChanges(raw);
+}
+
+/** Resolve a historical file to its worktree name using committed and then staged renames. */
+export async function currentPath(git: Git, id: string, file: string, signal?: AbortSignal): Promise<string> {
+  const head = await git.head(signal);
+  if (!head) return file;
+  const rename = async (args: string[], current: string) => {
+    const raw = await git.text([...args, '--raw', '--no-abbrev', '-z', '--no-ext-diff', '--no-textconv', '-M',
+      '--diff-filter=R', '--'], { signal });
+    return parseChanges(raw).find(c => c.before?.path === current)?.after?.path ?? current;
+  };
+  if (id !== head && !await entryAt(git, head, file, signal)) {
+    file = await rename(['diff-tree', '-r', '--no-commit-id', checkOid(id), checkOid(head)], file);
+  }
+  return rename(['diff', '--cached', checkOid(head)], file);
+}
+
+/** Keep divergent history pinned to the chosen commit, even for a same-named working file. */
+export async function fileScopeAt(git: Git, id: string, file: string, signal?: AbortSignal): Promise<Scope> {
+  checkOid(id);
+  checkPath(file);
+  const head = await git.head(signal);
+  if (!head || (id !== head && await git.text(['merge-base', id, checkOid(head)], { signal, allow: [1] }) !== id)) {
+    return { path: file, directory: false, revision: id };
+  }
+  return { path: await currentPath(git, id, file, signal), directory: false };
 }
 
 export async function detail(git: Git, id: string, base?: string, signal?: AbortSignal): Promise<Detail> {

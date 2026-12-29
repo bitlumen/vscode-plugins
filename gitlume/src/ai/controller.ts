@@ -7,7 +7,7 @@ import type { CommitWorkflow } from '../commit/workflow';
 import { reviewDiff } from './diff';
 import { buildPayload, complete, endpoint, type Mode } from './model';
 import { Models, checkMode, preferences } from './settings';
-import { confirmRequest } from './preview';
+import { confirmRequest, reviewGroups } from './preview';
 
 export class AIController implements vscode.Disposable {
   readonly models: Models;
@@ -76,7 +76,9 @@ export class AIController implements vscode.Disposable {
       const message = await run('GitLume · 正在生成提交说明', () => complete(url, apiKey, payload, prefs.timeout, signal));
       await fresh();
       if (mode === 'split') {
-        const groups = validateGroups(message, reviewed.included);
+        const proposed = validateGroups(message, reviewed.included);
+        const groups = await reviewGroups(snapshot.root, snapshot.changes, proposed, signal);
+        await fresh();
         await this.workflow.split(ctx, snapshot, groups, guard);
       } else if (mode === 'auto' || mode === 'autoPush') {
         await this.workflow.commit(ctx, snapshot, message, mode === 'autoPush', guard);

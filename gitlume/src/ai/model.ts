@@ -103,7 +103,9 @@ export async function complete(url: string, key: string | undefined, payload: Pa
       throw new UserError('模型回复为空、过长或格式不符合 Chat Completions 接口。');
     }
     if (key && content.includes(key)) throw new UserError('模型回复含有凭据信息，已放弃写入。');
-    return content.trim().replace(/^```(?:\w+)?\s*\n([\s\S]*?)\n```$/, '$1').trim();
+    const message = content.trim().replace(/^```(?:\w+)?\s*\n([\s\S]*?)\n```$/, '$1').trim();
+    if (!message) throw new UserError('模型没有返回有效的提交说明。');
+    return message;
   } catch (error) {
     if (signal.aborted) throw new Cancelled();
     if (controller.signal.aborted) throw new UserError('模型请求超时，已保留原提交说明。');

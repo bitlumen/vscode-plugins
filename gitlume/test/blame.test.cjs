@@ -22,6 +22,9 @@ test('未保存插入行有独立标记，历史行随文本向下移动，切�
   const piece = await blame(git, file, content, {start:2, end:2});
   assert.deepEqual([...piece.keys()], [2]);
   assert.equal(piece.get(2).id, next);
+  const longAuthor = { ...piece.get(2), author: '一二三四五六七八九十' };
+  assert.match(label(longAuthor, true), /一二三四五…$/);
+  assert.match(label(longAuthor, false), /一二三四五六七八九十/);
 });
 
 test('空仓库、未跟踪文件、空内容及大文件可视区', async t => {

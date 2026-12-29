@@ -11,6 +11,7 @@ type Side = { uri: vscode.Uri; info: BlobInfo };
 
 export class HistoryDocuments implements vscode.TextDocumentContentProvider, vscode.Disposable {
   private readonly texts = new Map<string, string>();
+  private cachedChars = 0;
   private readonly registration = vscode.workspace.registerTextDocumentContentProvider('gitlume-object', this);
 
   provideTextDocumentContent(uri: vscode.Uri): string {
@@ -22,6 +23,7 @@ export class HistoryDocuments implements vscode.TextDocumentContentProvider, vsc
   dispose(): void {
     this.registration.dispose();
     this.texts.clear();
+    this.cachedChars = 0;
   }
 
   private async side(git: Git, id: string, file: string, entry?: Entry, signal?: AbortSignal): Promise<Side> {
@@ -29,9 +31,17 @@ export class HistoryDocuments implements vscode.TextDocumentContentProvider, vsc
     const key = createHash('sha256').update(JSON.stringify([git.root, id, file, entry?.oid])).digest('hex');
     const uri = vscode.Uri.from({ scheme: 'gitlume-object', path: '/' + (id.slice(0, 8) || 'empty') + '/' + file, query: key });
     if (info.text !== undefined) {
-      this.texts.set(uri.toString(), info.text);
-      // Keep only a bounded working set. Open VS Code documents hold their own text.
-      while (this.texts.size > 32) this.texts.delete(this.texts.keys().next().value!);
+      const address = uri.toString();
+      this.cachedChars -= this.texts.get(address)?.length ?? 0;
+      this.texts.delete(address);
+      this.texts.set(address, info.text);
+      this.cachedChars += info.text.length;
+      // Leave room for both sides of a comparison. Open editors hold their own documents.
+      while (this.texts.size > 32 || this.cachedChars > 4 * maxBlobSize) {
+        const [oldest, text] = this.texts.entries().next().value!;
+        this.cachedChars -= text.length;
+        this.texts.delete(oldest);
+      }
     }
     return { uri, info };
   }
@@ -78,7 +88,9 @@ export class HistoryDocuments implements vscode.TextDocumentContentProvider, vsc
       return;
     }
     const from = work ? id : base;
-    const title = `${path.posix.basename(file)} · ${from.slice(0, 8) || '空树'} ↔ ${work ? '工作区' : id.slice(0, 8)}`;
+    const label = work && workingPath && workingPath !== file
+      ? `${path.posix.basename(file)} → ${path.posix.basename(workingPath)}` : path.posix.basename(file);
+    const title = `${label} · ${from.slice(0, 8) || '空树'} ↔ ${work ? '工作区' : id.slice(0, 8)}`;
     await vscode.commands.executeCommand('vscode.diff', a.uri, b.uri, title, { preview: true });
   }
 }

@@ -69,7 +69,15 @@ export async function blame(git: Git, file: string, text: string, range: LineRan
 export function label(value: Attribution, whole: boolean): string {
   if (!value.id) return value.author;
   const time = value.time === undefined ? '' : new Date(value.time).toLocaleDateString('sv-SE');
-  const name = value.author.replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 20);
-  return whole ? `${value.id.slice(0, 7)}  ${time}  ${name}`
+  const name = value.author.replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 40);
+  // Keep the decoration inside its fixed-width gutter, including wide CJK characters.
+  let short = '';
+  let columns = 0;
+  for (const char of name) {
+    columns += char.codePointAt(0)! > 255 ? 2 : 1;
+    if (columns > 11) { short += '…'; break; }
+    short += char;
+  }
+  return whole ? `${value.id.slice(0, 7)}  ${time}  ${short}`
     : `${name} · ${time} · ${value.subject.replace(/[\x00-\x1f]/g, ' ').slice(0, 120)}`;
 }

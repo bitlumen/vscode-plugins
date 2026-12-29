@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./repository.cjs');
-const { snapshot, detail, logPage, readBlob, entryAt, pathMatches } = require('../out/git/history');
+const { snapshot, detail, logPage, readBlob, entryAt, pathMatches, currentPath } = require('../out/git/history');
 const { touches } = require('../out/git/types');
 const { UserError, Cancelled, gitPath } = require('../out/git/client');
 const { LaneLayout } = require('../out/graph/lanes');
@@ -29,6 +29,15 @@ test('文件历史跨页追溯跨目录改名，目录只匹配原路径，新�
   write('乙/readme.md', 'note');
   run('mv', old, current);
   const moved = commit('跨目录改名');
+  assert.equal(await currentPath(git, second, old), current);
+  run('mv', current, 'temporary.ts');
+  assert.equal(await currentPath(git, second, old), 'temporary.ts');
+  const stagedScope = {path:'temporary.ts', directory:false};
+  const renamedLog = await logPage(git,[moved],stagedScope,{offset:0},3);
+  assert.deepEqual(renamedLog.items.map(row=>row.id),[moved,second,first]);
+  assert.equal(renamedLog.items[0].path,current);
+  assert.ok((await pathMatches(git,[moved],stagedScope)).has(first));
+  run('mv', 'temporary.ts', current);
   write(current, 'line\none\ntwo\nthree\n');
   const last = commit('更新\n\n一段正文');
   run('rm', current);

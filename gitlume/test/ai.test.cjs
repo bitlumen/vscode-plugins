@@ -6,12 +6,30 @@ const { staged } = require('../out/commit/state');
 const { reviewDiff, suspectedSecret } = require('../out/ai/diff');
 const { endpoint, secretId, buildPayload, complete } = require('../out/ai/model');
 const { UserError, Cancelled } = require('../out/git/client');
+const { previewHtml, groupsHtml } = require('../out/ai/reviewPage');
 
 const prefs = {
   excludes:['**/private/**'], maxChars:2400, language:'English', ticket:true,
   prompt:'team instructions', template:'type: summary',
 };
 const model = {name:'mock',model:'unit-test',baseUrl:'http://localhost:11434/v1'};
+
+test('预览和分组编辑页面按纯文本显示文件名、差异、服务信息和模型输出',()=>{
+  const marker = '<data>example & note</data>';
+  const nonce = 'test-page';
+  const page = previewHtml({
+    root:marker, url:marker, mode:'draft', total:2,
+    reviewed:{diff:marker,included:[0],skipped:[{file:marker,reason:'excluded'}]},
+    payload:buildPayload({...model,model:marker},prefs,'main',marker,'draft'),
+  },nonce);
+  const groups = groupsHtml(marker,[{status:'M',after:{path:marker}}],[{message:marker,files:[0]}],nonce);
+  for (const html of [page,groups]) {
+    assert.ok(html.includes('&lt;data&gt;example &amp; note&lt;/data&gt;'));
+    assert.ok(!html.includes(marker));
+    assert.ok(html.includes("default-src 'none'"));
+    assert.ok(html.includes("script-src 'nonce-test-page'"));
+  }
+});
 
 async function server(t, handler) {
   const instance = http.createServer(handler);
@@ -72,6 +90,21 @@ test('只发送审核后的暂存差异，排除未暂存内容、环境变量�
   await assert.rejects(reviewDiff(git,state,prefs,true),/至少两项/);
 });
 
+test('文件替换成同名目录时不通过父路径带出被排除的子文件',async t=>{
+  const {git,run,write,commit}=fixture(t);
+  write('settings','base'); commit('initial');
+  run('rm','settings');
+  write('settings/.env','private-nested-content');
+  write('settings/a.ts','inside-folder');
+  write('settings-extra.ts','safe-neighbor');
+  run('add','-f','.');
+  const review=await reviewDiff(git,await staged(git),prefs,false);
+  assert.equal(review.included.length,1);
+  assert.equal(review.skipped.length,3);
+  assert.match(review.diff,/safe-neighbor/);
+  assert.doesNotMatch(review.diff,/private-nested-content|inside-folder|\.env/);
+});
+
 test('改名前后的敏感路径都过滤，截断前检查整份差异，全部排除时不发起请求',async t=>{
   const { git, run, write, commit } = fixture(t);
   write('.env','secret value');
@@ -94,6 +127,10 @@ test('服务重定向、空消息、错误响应、超时和用户取消不回�
   const url=await server(t,(req,res)=>{
     calls.push(req.url);
     if(req.url.startsWith('/timeout'))return;
+    if(req.url.startsWith('/fence')) {
+      res.end(JSON.stringify({choices:[{message:{content:'```text\n \n```'}}]}));
+      return;
+    }
     if(req.url.startsWith('/redirect'))res.writeHead(302,{Location:'/destination'});
     if(req.url.startsWith('/fail'))res.writeHead(403);
     res.end(req.url.startsWith('/empty')?'{}':'private server response');
@@ -104,6 +141,7 @@ test('服务重定向、空消息、错误响应、超时和用户取消不回�
   assert.ok(!calls.includes('/destination'));
   await assert.rejects(run('fail'),e=>e.message.includes('403')&&!e.message.includes('private'));
   await assert.rejects(run('empty'),/模型回复/);
+  await assert.rejects(run('fence'),/有效的提交说明/);
   await assert.rejects(run('timeout',50),/超时/);
   const abort=new AbortController();
   const pending=run('timeout',5000,abort.signal);

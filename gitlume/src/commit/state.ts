@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { Git, UserError, checkOid } from '../git/client';
 import { changesBetween, parseChanges } from '../git/history';
-import type { Change } from '../git/types';
+import { changePath, type Change } from '../git/types';
 
 export type IndexState = {
   root: string;
@@ -35,6 +35,12 @@ export async function staged(git: Git, signal?: AbortSignal): Promise<IndexState
 
 export function requireStaged(state: IndexState): void {
   if (!state.changes.length) throw new UserError('没有已暂存的变更，请先暂存要提交的文件或代码块。');
+}
+
+/** A staged rename is a deletion plus an addition. A copy only affects its destination. */
+export function unstagePaths(change: Change): string[] {
+  return change.status.startsWith('R') && change.before && change.after
+    ? [change.before.path, change.after.path] : [changePath(change)];
 }
 
 export function ensureSame(a: IndexState, b: IndexState): void {

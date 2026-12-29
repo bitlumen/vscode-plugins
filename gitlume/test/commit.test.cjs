@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./repository.cjs');
-const { staged, ensureSame, requireStaged, verifyCommit, WriteQueue, ensureDraft } = require('../out/commit/state');
+const { staged, ensureSame, requireStaged, unstagePaths, verifyCommit, WriteQueue, ensureDraft } = require('../out/commit/state');
 const { commitGroup, validateGroups } = require('../out/commit/split');
 const { preparePush, verifyPush } = require('../out/commit/push');
 const { changePath } = require('../out/git/types');
@@ -29,6 +29,23 @@ test('拒绝空提交和过期草稿，同名重新暂存、手改、切换仓�
   assert.throws(() => ensureSame(updated,switched), UserError);
   run('commit','-m','commit');
   assert.equal(await verifyCommit(git,switched),run('rev-parse','HEAD'));
+});
+
+test('取消暂存改名时同时还原新旧路径，保留工作区和其他暂存项', async t => {
+  const { git, root, run, write, commit } = fixture(t);
+  write('原名 [a].ts','original\n');
+  commit('base');
+  run('mv','原名 [a].ts','renamed.ts');
+  write('renamed.ts','unsaved in index\n');
+  write('other.txt','separate change\n');
+  run('add','other.txt');
+  const change = (await staged(git)).changes.find(item => item.status.startsWith('R'));
+  assert.deepEqual(unstagePaths(change),['原名 [a].ts','renamed.ts']);
+  assert.deepEqual(unstagePaths({...change, status:'C100'}),['renamed.ts']);
+  run('--literal-pathspecs','reset','-q','HEAD','--',...unstagePaths(change));
+  assert.equal(run('diff','--cached','--name-only'),'other.txt');
+  assert.equal(fs.readFileSync(path.join(root,'renamed.ts'),'utf8'),'unsaved in index\n');
+  assert.equal(fs.existsSync(path.join(root,'原名 [a].ts')),false);
 });
 
 test('拆分校验限定为已审核的文件编号，拒绝漏项、重复和越界', () => {

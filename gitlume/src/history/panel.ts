@@ -2,8 +2,9 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Cancelled, UserError, checkAbort, checkPath } from '../git/client';
+import { currentPath, fileScopeAt } from '../git/history';
 import { ensureOpen, keyOf, report, type Context } from '../git/repositories';
-import { changePath, touches, type Scope } from '../git/types';
+import { changePath, touches, type Row, type Scope } from '../git/types';
 import { HistoryDocuments } from './documents';
 import type { Request, Selection, Update } from './protocol';
 import { Timeline } from './timeline';
@@ -16,7 +17,7 @@ export class HistoryPanels implements vscode.Disposable {
 
   open(ctx: Context, scope?: Scope, target?: string, highlight?: string): void {
     ensureOpen(ctx);
-    const key = JSON.stringify([keyOf(ctx), scope?.path, scope?.directory]);
+    const key = JSON.stringify([keyOf(ctx), scope?.path, scope?.directory, scope?.revision]);
     const existing = this.panels.get(key);
     if (existing) {
       existing.reveal(target, highlight);
@@ -42,6 +43,8 @@ class HistoryPanel implements vscode.Disposable {
   private timeline?: Timeline;
   private started = false;
   private head: string | undefined;
+  private branch: string | undefined;
+  private stale = false;
 
   constructor(
     private readonly owner: HistoryPanels, private readonly documents: HistoryDocuments,
@@ -49,7 +52,8 @@ class HistoryPanel implements vscode.Disposable {
     extensionUri: vscode.Uri, closed: () => void, private target?: string, private highlight?: string,
   ) {
     const root = vscode.Uri.joinPath(extensionUri, 'dist', 'ui');
-    const label = scope ? '历史 · ' + (path.posix.basename(scope.path) || path.basename(ctx.git.root))
+    const version = scope?.revision ? ' @ ' + scope.revision.slice(0, 8) : '';
+    const label = scope ? '历史 · ' + (path.posix.basename(scope.path) || path.basename(ctx.git.root)) + version
       : 'Git Graph · ' + path.basename(ctx.git.root);
     this.panel = vscode.window.createWebviewPanel('gitlume.timeline', label, vscode.ViewColumn.Active, {
       enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [root],
@@ -58,6 +62,7 @@ class HistoryPanel implements vscode.Disposable {
     const nonce = randomBytes(20).toString('hex');
     const uri = (file: string) => web.asWebviewUri(vscode.Uri.joinPath(root, file));
     this.head = ctx.repo.state.HEAD?.commit;
+    this.branch = ctx.repo.state.HEAD?.name;
     this.subscriptions.push(
       web.onDidReceiveMessage((request: Request) => {
         void this.receive(request).catch(error => {
@@ -69,9 +74,13 @@ class HistoryPanel implements vscode.Disposable {
         if (repo.rootUri.toString() === keyOf(ctx)) this.panel.dispose();
       }),
       ctx.repo.state.onDidChange(() => {
+        if (scope?.revision) return;
         const head = ctx.repo.state.HEAD?.commit;
-        if (this.head !== head) {
+        const branch = ctx.repo.state.HEAD?.name;
+        if (this.head !== head || this.branch !== branch) {
           this.head = head;
+          this.branch = branch;
+          this.stale = true;
           this.post({ type: 'stale' });
         }
       }),
@@ -99,7 +108,7 @@ class HistoryPanel implements vscode.Disposable {
     const changed = highlight !== undefined && highlight !== this.highlight;
     if (highlight !== undefined) this.highlight = highlight;
     if (!this.started) return;
-    if (changed) void this.load('reset', '', target).catch(report);
+    if (changed || (target && this.stale)) void this.load('reset', '', target).catch(report);
     else if (target) void this.load('locate', undefined, target).catch(report);
   }
 
@@ -123,21 +132,25 @@ class HistoryPanel implements vscode.Disposable {
         this.selection?.abort();
         this.active = undefined;
         this.timeline = list;
+        if (kind !== 'filter') this.stale = false;
         this.post({ type: 'init', info: {
           graph: !this.scope, repo: path.basename(this.ctx.git.root), scope: this.scope,
-          branch: list.view.branch, ref: list.ref, refs: list.view.refs, highlight: this.highlight,
+          branch: this.scope?.revision?.slice(0, 8) ?? list.view.branch,
+          ref: list.ref, refs: list.view.refs, highlight: this.highlight,
         } });
+        if (this.stale) this.post({ type: 'stale' });
       }
-      do {
-        if (target && list.rows.has(target)) break;
-        const items = await list.page(target && list.rows.size ? Math.max(500, size) : size, signal);
+      const current = list;
+      const postPage = (items: Row[]) => {
         checkAbort(signal);
-        this.post({ type: 'page', items, more: list.more });
-        if (!items.length && !list.rows.size) {
-          this.post({ type: 'notice', message: !list.tips.length ? '仓库还没有可用的提交。'
+        this.post({ type: 'page', items, more: current.more });
+        if (!items.length && !current.rows.size) {
+          this.post({ type: 'notice', message: !current.tips.length ? '仓库还没有可用的提交。'
             : '当前路径没有提交记录，文件可能尚未被 Git 跟踪。' });
         }
-      } while (target && !list.rows.has(target) && list.more);
+      };
+      if (target) await list.locate(target, size, signal, postPage);
+      else postPage(await list.page(size, signal));
       if (target) {
         if (list.rows.has(target)) this.post({ type: 'focus', id: target });
         else this.post({ type: 'notice', message: '当前范围内没有该提交。', target: list.ref ? target : undefined });
@@ -189,7 +202,7 @@ class HistoryPanel implements vscode.Disposable {
       const id = await this.ctx.git.text(['rev-parse', '--verify', '--quiet', msg.id + '^{commit}'],
         { signal: this.lifetime.signal, allow: [1] });
       if (!id) throw new UserError('提交 ID 不存在或不唯一。');
-      return this.load(msg.all ? 'reset' : 'locate', msg.all ? '' : undefined, id);
+      return this.load(msg.all || this.stale ? 'reset' : 'locate', msg.all ? '' : undefined, id);
     }
     const item = list.rows.get(msg.id);
     if (!item) return;
@@ -216,11 +229,17 @@ class HistoryPanel implements vscode.Disposable {
         if (!current || current.commit.id !== item.id || msg.base !== current.base || !Number.isInteger(msg.index)) return;
         const change = msg.index === -1 ? current.pair : current.changes[msg.index];
         if (!change) return;
+        const scopePath = this.scope && !this.scope.directory && touches(change, this.scope, item)
+          ? this.scope.path : undefined;
+        const file = changePath(change);
         if (msg.action === 'history') {
-          this.owner.open(this.ctx, { path: changePath(change), directory: false }, item.id);
+          const history = scopePath && this.scope
+            ? this.scope : await fileScopeAt(this.ctx.git, item.id, file, this.lifetime.signal);
+          checkAbort(this.lifetime.signal);
+          this.owner.open(this.ctx, history, history.revision === item.id ? undefined : item.id);
         } else if (['view', 'diff', 'work'].includes(msg.action)) {
-          const work = this.scope && !this.scope.directory && touches(change, this.scope, item)
-            ? this.scope.path : undefined;
+          const work = msg.action === 'work' ? await currentPath(this.ctx.git, item.id,
+            this.scope?.revision ? file : scopePath ?? file, this.lifetime.signal) : undefined;
           await this.documents.open(this.ctx.git, change, current.base, item.id, msg.action, work, this.lifetime.signal);
         }
         break;

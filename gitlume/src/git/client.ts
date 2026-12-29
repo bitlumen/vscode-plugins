@@ -39,6 +39,8 @@ interface RunOptions {
   indexFile?: string;
   write?: boolean;
   allow?: number[];
+  /** Return false once the caller has the requested prefix of a read-only result. */
+  onChunk?: (chunk: Buffer) => boolean;
 }
 
 // A cancelled query waiting in the queue never starts a subprocess.
@@ -108,6 +110,7 @@ export class Git {
       const chunks: Buffer[] = [];
       let bytes = 0;
       let stderr = '';
+      let finishedEarly = false;
       let failure: Error | undefined;
       const stop = (error: Error) => {
         if (failure) return;
@@ -121,6 +124,18 @@ export class Git {
       child.on('error', () => stop(new UserError('无法启动 Git，请检查本机 Git 和工作目录。')));
       child.stdin.on('error', () => { /* A short read can close stdin before the sender. */ });
       child.stdout.on('data', (chunk: Buffer) => {
+        if (failure || finishedEarly) return;
+        if (options.onChunk) {
+          try {
+            if (!options.onChunk(chunk)) {
+              finishedEarly = true;
+              child.kill();
+            }
+          } catch (error) {
+            stop(error instanceof Error ? error : new UserError('读取 Git 输出失败。'));
+          }
+          return;
+        }
         bytes += chunk.length;
         if (bytes > maxBytes) stop(new UserError('Git 输出超出大小限制，请缩小范围。'));
         else chunks.push(chunk);
@@ -133,7 +148,7 @@ export class Git {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
         if (failure) return reject(failure);
-        if (code !== 0 && !options.allow?.includes(code ?? -1)) {
+        if (!finishedEarly && code !== 0 && !options.allow?.includes(code ?? -1)) {
           let message = 'Git 操作失败，请检查仓库状态和对象是否可用。';
           if (/not a git repository/.test(stderr)) message = '该路径不属于 Git 仓库。';
           else if (/bad object|missing blob|not a valid object|could not read|promisor|invalid object/i.test(stderr)) {

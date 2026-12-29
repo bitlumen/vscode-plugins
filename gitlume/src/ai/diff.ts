@@ -1,7 +1,7 @@
 import picomatch = require('picomatch');
 import { Git, UserError, checkAbort } from '../git/client';
 import type { IndexState } from '../commit/state';
-import { changePath } from '../git/types';
+import { changePath, nestedPaths } from '../git/types';
 import type { Preferences } from './model';
 
 export type Reviewed = {
@@ -31,11 +31,18 @@ export async function reviewDiff(git: Git, state: IndexState, prefs: Pick<Prefer
   const exclude = excludePatterns(prefs.excludes);
   const data: Reviewed = { diff: '', included: [], skipped: [] };
   const limit = prefs.maxChars;
+  const pathsById = state.changes.map(change =>
+    Array.from(new Set([change.before?.path, change.after?.path].filter((p): p is string => !!p))));
+  const overlapping = new Set(nestedPaths(pathsById.flat()).flat());
   for (const [id, change] of state.changes.entries()) {
     checkAbort(signal);
     const file = changePath(change);
-    const paths = Array.from(new Set([change.before?.path, change.after?.path].filter((p): p is string => !!p)));
+    const paths = pathsById[id];
     const skip = (reason: string) => data.skipped.push({ file, reason });
+    if (paths.some(p => overlapping.has(p))) {
+      skip('文件与同名目录互换，路径范围重叠');
+      continue;
+    }
     if (paths.some(p => privateName.test(p) || generated.test(p) || exclude(p))) {
       skip('命中排除规则');
       continue;
@@ -57,6 +64,10 @@ export async function reviewDiff(git: Git, state: IndexState, prefs: Pick<Prefer
       checkAbort(signal);
       if (error instanceof UserError && error.message.includes('大小限制')) { skip('变更过大'); continue; }
       throw error;
+    }
+    if ((patch.match(/^diff --git /gm)?.length ?? 0) > 1) {
+      skip('差异涉及多个路径，无法单独审核');
+      continue;
     }
     if (!patch || /^Binary files .* differ$|^GIT binary patch/m.test(patch) || patch.includes('\0')) {
       skip('二进制或空差异');

@@ -44,6 +44,12 @@ const exe = (args, cli) => {
 try {
   const template = { after: fn => clean.push(fn) };
   const repo = fixture(template);
+  const second = fixture(template);
+  second.write('src/view.ts', 'const other = true;\n');
+  second.commit('test: second repository');
+  second.run('checkout','-q','-b','second-worktree');
+  const workspace = path.join(folder, 'multi.code-workspace');
+  fs.writeFileSync(workspace, JSON.stringify({ folders: [{ path:repo.root }, { path:second.root }] }));
   repo.write('src/旧 [a].ts', 'const item = 1;\n');
   repo.commit('feat: add sample file');
   repo.run('mv', 'src/旧 [a].ts', 'src/view.ts');
@@ -75,9 +81,10 @@ try {
   }
   env.GITLUME_REPORT = path.join(folder, 'report.txt');
   exe([...common, '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--new-window',
-    '--extensionDevelopmentPath=' + development, '--extensionTestsPath=' + path.resolve('test/host.js'), repo.root]);
+    '--extensionDevelopmentPath=' + development, '--extensionTestsPath=' + path.resolve('test/host.js'), workspace]);
   if(!fs.readFileSync(env.GITLUME_REPORT,'utf8').includes('PASS')) throw new Error('Host did not finish.');
   if(repo.run('rev-list','--count','HEAD')!=='2')throw new Error('Unexpected commit in review-only smoke test');
+  if(second.run('status','--porcelain') || second.run('rev-list','--count','HEAD')!=='1') throw new Error('Unexpected change in second repository');
 } finally {
   if (fs.existsSync(env.GITLUME_REPORT ?? '')) console.log(fs.readFileSync(env.GITLUME_REPORT,'utf8'));
   for (const fn of clean) fn();

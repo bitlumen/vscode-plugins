@@ -187,11 +187,13 @@ export class BlameController implements vscode.Disposable {
     const doc = editor.document;
     const version = doc.version;
     const cursor = editor.selection.active.line;
-    const range = requiredRange(doc.lineCount, editor.visibleRanges.map(r => ({ start: r.start.line, end: r.end.line })),
-      cursor, watch.whole && !single);
+    const visible = editor.visibleRanges.map(r => ({ start: r.start.line, end: r.end.line }));
+    const whole = watch.whole && !single;
+    const range = requiredRange(doc.lineCount, visible, cursor, whole);
     const cached = watch.cache;
+    const needed = whole && visible.length ? visible : [{start: cursor, end: cursor}];
     if (cached && cached.version === version && cached.head === cached.ctx.repo.state.HEAD?.commit &&
-        cached.range.start <= range.start && cached.range.end >= range.end) return cached;
+        needed.every(part => cached.range.start <= part.start && cached.range.end >= part.end)) return cached;
     watch.task?.abort();
     const task = watch.task = new AbortController();
     const ctx = await contextFor(doc.uri);

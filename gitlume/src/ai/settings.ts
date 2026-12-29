@@ -19,9 +19,9 @@ export function preferences(): Preferences {
 }
 
 export function checkMode(mode: Mode): void {
-  const missing = mode === 'split' && !user<boolean>('enableSplit', false) ? 'enableSplit'
-    : (mode === 'auto' || mode === 'autoPush') && !user<boolean>('enableAutoCommit', false) ? 'enableAutoCommit'
-    : mode === 'autoPush' && !user<boolean>('enableAutoPush', false) ? 'enableAutoPush' : undefined;
+  const missing = mode === 'split' && user<boolean>('enableSplit', false) !== true ? 'enableSplit'
+    : (mode === 'auto' || mode === 'autoPush') && user<boolean>('enableAutoCommit', false) !== true ? 'enableAutoCommit'
+    : mode === 'autoPush' && user<boolean>('enableAutoPush', false) !== true ? 'enableAutoPush' : undefined;
   if (missing) throw new UserError(`此操作默认关闭。若要使用，请在个人设置中启用 gitlume.ai.${missing}。`);
 }
 

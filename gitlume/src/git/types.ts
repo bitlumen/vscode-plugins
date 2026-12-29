@@ -1,4 +1,4 @@
-export type Scope = { path: string; directory: boolean };
+export type Scope = { path: string; directory: boolean; revision?: string };
 export type Reference = { full: string; label: string; kind: 'branch' | 'remote' | 'tag' | 'head'; id: string };
 export type Snapshot = { head: string; branch: string; refs: Reference[]; tips: string[] };
 export type Commit = {
@@ -26,6 +26,19 @@ export type Row = Commit & { lane?: Lane; matchesPath?: boolean };
 
 export function changePath(change: Change): string {
   return (change.after ?? change.before)!.path;
+}
+
+/** Git treats a literal path as recursive when a file and a directory replace each other. */
+export function nestedPaths(paths: string[]): [string, string][] {
+  const unique = new Set(paths);
+  const result: [string, string][] = [];
+  for (const child of unique) {
+    for (let i = child.indexOf('/'); i >= 0; i = child.indexOf('/', i + 1)) {
+      const parent = child.slice(0, i);
+      if (unique.has(parent)) result.push([parent, child]);
+    }
+  }
+  return result;
 }
 
 export function touches(change: Change, scope: Scope, item?: Commit): boolean {

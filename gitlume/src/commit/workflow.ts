@@ -1,9 +1,10 @@
 import * as path from 'node:path';
+import { lstat } from 'node:fs/promises';
 import * as vscode from 'vscode';
 import { Cancelled, UserError, gitPath } from '../git/client';
-import { changePath } from '../git/types';
+import { changePath, nestedPaths } from '../git/types';
 import { ensureOpen, keyOf, type Context } from '../git/repositories';
-import { ensureSame, requireStaged, sameChanges, staged, verifyCommit, WriteQueue, type IndexState } from './state';
+import { ensureSame, requireStaged, sameChanges, staged, unstagePaths, verifyCommit, WriteQueue, type IndexState } from './state';
 import { preparePush, upstream, verifyPush, type Target } from './push';
 import { commitGroup, type Group } from './split';
 
@@ -38,11 +39,12 @@ export class CommitWorkflow implements vscode.Disposable {
 
   async stage(ctx: Context, undo: boolean): Promise<void> {
     const { repo, git } = ctx;
-    const entries = () => undo ? repo.state.indexChanges
-      : [...repo.state.workingTreeChanges, ...repo.state.untrackedChanges];
-    const choices = Array.from(new Set(entries().map(c => c.uri.fsPath))).map(file => ({
-      label: gitPath(git.root, file), file,
-    }));
+    const snapshot = undo ? await staged(git) : undefined;
+    const choices = snapshot ? snapshot.changes.map(change => {
+      const paths = unstagePaths(change);
+      return { label: paths.join(' → '), paths };
+    }) : Array.from(new Set([...repo.state.workingTreeChanges, ...repo.state.untrackedChanges]
+      .map(c => gitPath(git.root, c.uri.fsPath)))).map(file => ({ label: file, paths: [file] }));
     if (!choices.length) throw new UserError(undo ? '当前没有已暂存的文件。' : '当前没有可暂存的文件。');
     const selected = await vscode.window.showQuickPick(choices, {
       canPickMany: true,
@@ -50,9 +52,25 @@ export class CommitWorkflow implements vscode.Disposable {
       placeHolder: '只处理所选文件。若要暂存部分代码，请使用原生差异编辑器。',
     });
     if (!selected?.length) return;
+    const paths = new Set(selected.flatMap(item => item.paths));
+    const related = nestedPaths(choices.flatMap(item => item.paths));
+    if (related.some(([parent, child]) => paths.has(parent) !== paths.has(child))) {
+      throw new UserError('文件与同名目录互换时，选择单项也会影响其他路径。请一并选择相关项或在源代码管理中处理。');
+    }
     await this.queue.run(keyOf(ctx), async () => {
+      const files = [...paths].map(file => path.join(git.root, file));
+      if (snapshot) ensureSame(snapshot, await staged(git));
+      else {
+        // A deleted file can become a directory while the picker is open.
+        // Adding that path recursively could include unlisted, untracked files.
+        for (const file of files) {
+          const stat = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+          });
+          if (stat?.isDirectory()) throw new UserError('所选路径包含目录，请在源代码管理中逐项核对后暂存。');
+        }
+      }
       ensureOpen(ctx);
-      const files = selected.map(item => item.file);
       if (undo) await repo.revert(files);
       else await repo.add(files);
     });
@@ -159,17 +177,15 @@ export class CommitWorkflow implements vscode.Disposable {
     await this.queue.run(keyOf(ctx), async () => {
       const remaining = new Set(initial.changes);
       let head = initial.head;
+      let completed = 0;
       for (const [i, group] of groups.entries()) {
         const chosen = group.files.map(n => initial.changes[n]);
         const approved = await vscode.window.showInformationMessage(
           `${name(ctx)} · 第 ${i + 1}/${groups.length} 组 · ${initial.branch || '分离 HEAD'}`,
           { modal: true, detail: [group.message, '', ...chosen.map(changePath)].join('\n') },
-          '提交此组', '编辑说明后提交');
+          '提交此组', '跳过此组');
         if (!approved) throw new Cancelled();
-        const message = approved === '提交此组' ? group.message : await vscode.window.showInputBox({
-          title: '编辑此组的提交说明，按 Enter 提交', value: group.message, ignoreFocusOut: true,
-        });
-        if (!message?.trim()) throw new Cancelled();
+        if (approved === '跳过此组') continue;
         const current = await staged(ctx.git);
         if (current.head !== head || current.branch !== initial.branch || !sameChanges(current.changes, [...remaining])) {
           throw new UserError('分支或暂存区已变化，已停止剩余分组。');
@@ -177,15 +193,16 @@ export class CommitWorkflow implements vscode.Disposable {
         const paths = new Set(chosen.map(changePath));
         const items = current.changes.filter(c => paths.has(changePath(c)));
         if (!sameChanges(items, chosen)) throw new UserError('暂存的改名关系发生变化，请重新生成分组。');
-        head = await commitGroup(ctx.git, current, items, message.trim(), sign(ctx), () => {
+        head = await commitGroup(ctx.git, current, items, group.message, sign(ctx), () => {
           ensureOpen(ctx);
           guard();
         });
         chosen.forEach(change => remaining.delete(change));
+        completed++;
         this.forget(ctx);
         await ctx.repo.status();
       }
-      void vscode.window.showInformationMessage(`已完成 ${groups.length} 个分组提交。未参与分组的内容仍在暂存区。`);
+      void vscode.window.showInformationMessage(`已完成 ${completed} 个分组提交，暂存区剩余 ${remaining.size} 项。`);
     });
   }
 }
