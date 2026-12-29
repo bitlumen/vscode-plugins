@@ -25,6 +25,9 @@ exports.run = async function() {
     if (process.env.GITLUME_INSTALLED_TEST) {
       assert.ok(path.dirname(extension.extensionPath).endsWith('extensions'));
       assert.equal(extension.packageJSON.version, require('../package.json').version);
+      assert.equal(extension.packageJSON.license, 'SEE LICENSE IN dist/LICENSE.txt');
+      assert.deepEqual(fs.readFileSync(path.join(extension.extensionPath, 'dist/LICENSE.txt')),
+        fs.readFileSync(path.resolve(__dirname, '../../LICENSE')));
       report('Loaded packaged extension');
     }
     await extension.activate();

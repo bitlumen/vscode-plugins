@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="BitLumen">
+<title>BitLumen</title>
+<g id="bitlumen" transform="translate(128 128) scale(.237) translate(-604 -642)">
+<g id="firefly" >
+  <path id="wing" fill="#87D1F2" d="M451 738C316 721 203 618 205 490C207 392 300 329 408 333C517 337 585 405 642 489L540 707Z"/>
+  <path id="antennae" fill="none" stroke="#2886C7" stroke-linecap="round" stroke-width="75" d="M753 414C752 330 698 260 621 264M818 414C819 325 877 240 939 242"/>
+  <path id="body" fill="#2886C7" d="M369 813L450 725C545 632 572 575 626 490C671 418 735 382 815 382C916 382 1003 460 1003 566C1003 628 980 677 929 727L633 1019L483 1028L350 897Z"/>
+  <path id="lantern" fill="#FFAF49" d="M370 811C423 900 547 988 643 1010C585 1077 468 1093 388 1036C320 988 309 893 370 811Z"/>
+  <g fill="white" transform="rotate(-8 851 532)">
+    <ellipse cx="788" cy="532" rx="36" ry="53"/>
+    <ellipse cx="916" cy="532" rx="35.28" ry="51.94"/>
+  </g>
+
+</g>
+</g>
+</svg>

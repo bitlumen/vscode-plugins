@@ -3,6 +3,7 @@
   "displayName": "EditLume",
   "description": "通过自选模型提供行内代码补全和同文件下一处编辑建议。两项功能可分别指定 API 地址、协议和模型。",
   "version": "0.1.1",
+  "license": "SEE LICENSE IN dist/LICENSE.txt",
   "publisher": "bitlumen",
   "private": true,
   "engines": { "vscode": "^1.95.0" },
@@ -353,7 +354,7 @@
     "test:host": "npm run compile && node scripts/test-host.cjs",
     "test:vsix": "node ../scripts/verify-vsix.cjs",
     "vscode:prepublish": "npm run compile",
-    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
+    "package": "vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links"
   },
   "devDependencies": {
     "@types/node": "20.19.43",
@@ -367,5 +368,5 @@
     "yauzl": "3.4.0",
     "yazl": "2.5.1"
   },
-  "files": ["dist/extension.js", "dist/THIRD_PARTY_NOTICES.txt"]
+  "files": ["dist/extension.js", "dist/LICENSE.txt", "dist/THIRD_PARTY_NOTICES.txt"]
 }

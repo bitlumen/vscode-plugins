@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="480" viewBox="0 0 1600 480" role="img" aria-label="BitLumen">
+<title>BitLumen</title>
+<rect width="1600" height="480" fill="#F3F9FD"/>
+<g id="flight">
+  <path fill="#DDF2FD" d="M958 480L1438 0H1600V480Z"/>
+  <path stroke="#87D1F2" stroke-width="150" stroke-linecap="round" d="M1270 284L1680 -126"/>
+  <path stroke="#2886C7" stroke-width="160" stroke-linecap="round" d="M1106 603L1456 253"/>
+  <path stroke="#112D46" stroke-width="96" stroke-linecap="round" d="M1482 557L1689 350"/>
+  <path fill="none" stroke="#2886C7" stroke-width="5" stroke-dasharray="1 16" stroke-linecap="round" d="M812 480C1001 448 1224 158 1105 125C1030 103 1016 245 1148 225C1258 209 1354 49 1446 -58"/>
+  <g fill="#FFAF49" transform="translate(1225 190) rotate(-40)"><rect x="-52" y="-28" width="104" height="56" rx="28"/></g>
+</g>
+<g transform="translate(82 132)"><g transform="translate(0 4) scale(.8125)"><g id="bitlumen" transform="translate(128 128) scale(.237) translate(-604 -642)">
+<g id="firefly" >
+  <path id="wing" fill="#87D1F2" d="M451 738C316 721 203 618 205 490C207 392 300 329 408 333C517 337 585 405 642 489L540 707Z"/>
+  <path id="antennae" fill="none" stroke="#2886C7" stroke-linecap="round" stroke-width="58" d="M753 414C752 330 698 260 621 264M818 414C819 325 877 240 939 242"/>
+  <path id="body" fill="#2886C7" d="M369 813L450 725C545 632 572 575 626 490C671 418 735 382 815 382C916 382 1003 460 1003 566C1003 628 980 677 929 727L633 1019L483 1028L350 897Z"/>
+  <path id="lantern" fill="#FFAF49" d="M370 811C423 900 547 988 643 1010C585 1077 468 1093 388 1036C320 988 309 893 370 811Z"/>
+  <g fill="white" transform="rotate(-8 851 532)">
+    <ellipse cx="788" cy="532" rx="23.5" ry="37"/>
+    <ellipse cx="916" cy="532" rx="21.62" ry="34.78"/>
+  </g>
+
+</g>
+</g></g>
+<g id="lettering" transform="translate(210 60)"><g fill-rule="evenodd" fill="#112D46">
+<path transform="translate(0)" d="M0 0H40C60 0 72 10 72 26C72 37 66 44 58 47C69 50 76 59 76 71C76 89 62 100 41 100H0ZM19 16V40H39C48 40 53 36 53 28C53 20 48 16 39 16ZM19 56V84H40C51 84 57 79 57 70C57 61 51 56 40 56Z"/>
+<path transform="translate(88)" d="M0 26H18V100H0Z"/>
+<circle cx="97" cy="3" r="10.7" fill="#FFAF49"/>
+<path transform="translate(114)" d="M11 6H29V26H47V42H29V75C29 83 33 86 40 86C43 86 45 85 48 84V99C45 101 40 102 34 102C19 102 11 94 11 78V42H0V26H11Z"/>
+<path transform="translate(175)" d="M0 0H19V83H63V100H0Z"/>
+<path transform="translate(245)" d="M0 26H18V69C18 80 23 86 33 86C42 86 48 79 48 68V26H66V100H49V91C44 98 36 102 26 102C10 102 0 91 0 72Z"/>
+<path transform="translate(325)" d="M0 26H17V35C22 28 29 24 39 24C49 24 57 29 61 37C67 28 76 24 87 24C103 24 112 35 112 52V100H94V56C94 46 89 40 80 40C71 40 65 47 65 57V100H47V56C47 46 42 40 33 40C24 40 18 47 18 57V100H0Z"/>
+<path transform="translate(447)" d="M72 69H18C20 80 27 87 38 87C47 87 53 83 57 77L71 84C65 95 53 102 38 102C16 102 0 86 0 63C0 41 16 24 37 24C59 24 73 40 73 61Q73 65 72 69ZM18 56H55C54 45 47 39 37 39C27 39 20 46 18 56Z"/>
+<path transform="translate(531)" d="M0 26H17V35C22 28 30 24 40 24C56 24 66 35 66 54V100H48V57C48 46 43 40 33 40C24 40 18 47 18 58V100H0Z"/>
+</g></g></g>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="EditLume">
+<title>EditLume</title>
+<g id="editlume" transform="translate(128 128) scale(.202) translate(-688 -696)">
+<defs><mask maskUnits="userSpaceOnUse" x="-200" y="-200" width="1800" height="1800" id="cut"><g id="firefly" transform="translate(-64 -8)">
+  <path id="wing" fill="#FFFFFF" d="M451 738C316 721 203 618 205 490C207 392 300 329 408 333C517 337 585 405 642 489L540 707Z"/>
+  <path id="antennae" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-width="58" d="M753 414C752 330 698 260 621 264M818 414C819 325 877 240 939 242"/>
+  <path id="body" fill="#FFFFFF" d="M369 813L450 725C545 632 572 575 626 490C671 418 735 382 815 382C916 382 1003 460 1003 566C1003 628 980 677 929 727L633 1019L483 1028L350 897Z"/>
+  <path id="lantern" fill="#FFFFFF" d="M370 811C423 900 547 988 643 1010C585 1077 468 1093 388 1036C320 988 309 893 370 811Z"/>
+  <g fill="black" transform="rotate(-8 851 532)">
+    <ellipse cx="788" cy="532" rx="23.5" ry="37"/>
+    <ellipse cx="916" cy="532" rx="21.62" ry="34.78"/>
+  </g>
+<path fill="none" stroke="black" stroke-linecap="round" stroke-width="29" d="M373 811C423 900 547 988 643 1010M451 725C545 632 572 575 626 490"/>
+</g>
+<g id="stylus" fill="#FFFFFF">
+  <path d="M550 1108L840 818Q850 808 867 808L922 856Q928 873 912 889L623 1178C574 1227 500 1158 550 1108Z"/>
+  <path fill="#FFFFFF" d="M840 818Q852 806 864 802L966 761Q979 756 973 770L927 866Q922 879 912 889C878 878 851 850 840 818Z"/>
+  <path id="spark" transform="translate(4 0)" d="M1096 507Q1102 488 1108 507C1125 607 1165 654 1250 680Q1270 686 1250 692C1165 718 1125 765 1108 865Q1102 884 1096 865C1079 765 1039 718 954 692Q934 686 954 680C1039 654 1079 607 1096 507Z"/>
+</g></mask></defs>
+<rect x="-200" y="-200" width="1800" height="1800" fill="#FFFFFF" mask="url(#cut)"/>
+</g>
+</svg>

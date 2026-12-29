@@ -4,6 +4,7 @@
   "publisher": "bitlumen",
   "description": "查看 Git 提交图、文件与目录历史，追溯代码归属，使用自定义 AI 模型编写提交信息。",
   "version": "0.1.1",
+  "license": "SEE LICENSE IN dist/LICENSE.txt",
   "private": true,
   "engines": {
     "vscode": "^1.95.0"
@@ -422,7 +423,7 @@
     "test:ui": "npm run compile && node --test test/ui.cjs",
     "test:large": "npm run compile && node --test test/large.cjs",
     "vscode:prepublish": "npm run compile",
-    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links",
+    "package": "vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links",
     "test:host": "npm run compile && node scripts/test-host.cjs",
     "test:vsix": "node ../scripts/verify-vsix.cjs"
   },
@@ -456,6 +457,7 @@
     "dist/extension.js",
     "dist/ui/main.js",
     "dist/ui/main.css",
+    "dist/LICENSE.txt",
     "dist/THIRD_PARTY_NOTICES.txt"
   ],
   "activationEvents": [

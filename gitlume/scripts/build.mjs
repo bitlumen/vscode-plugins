@@ -1,7 +1,7 @@
 import { build, context } from 'esbuild';
 import { build as vite } from 'vite';
 import vue from '@vitejs/plugin-vue';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const watch = process.argv.includes('--watch');
@@ -11,6 +11,7 @@ const host = {
   external: ['vscode'], sourcemap: 'external', legalComments: 'inline', logLevel: 'info',
 };
 await mkdir('dist', { recursive: true });
+await copyFile(new URL('../../LICENSE', import.meta.url), 'dist/LICENSE.txt');
 if (watch) await (await context(host)).watch();
 else await build(host);
 await vite({

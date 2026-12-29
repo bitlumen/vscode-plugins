@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BitLumen · 萤火品牌视觉指南 v1.0.0</title>
+  <style>
+    :root {
+      --ink: #112d46;
+      --muted: #526a7c;
+      --line: #dce7ef;
+      --paper: #f3f9fd;
+      --blue: #12689e;
+      --gap: clamp(10px, 2.5vw, 32px);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); font: 15px/1.55 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.2; font-weight: 650; }
+    h1 { font-size: clamp(24px, 3vw, 38px); letter-spacing: -.035em; }
+    h2 { font-size: clamp(21px, 2.1vw, 26px); }
+    h3 { font-size: clamp(17px, 2.05vw, 25px); letter-spacing: -.035em; }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; color: inherit; border: 0; padding: 0; cursor: pointer; background: none; }
+    :focus-visible { outline: 3px solid #2886c7; outline-offset: 3px; }
+    img { display: block; object-fit: contain; }
+    .wrap { width: min(91%, 1200px); margin-inline: auto; }
+    .row, .heading, .pair, .links, .product { display: flex; align-items: center; }
+    .row, .heading { justify-content: space-between; gap: 14px; }
+    .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); }
+    .dark { --ink: #fff; --muted: #b9d0e0; --line: #37556d; --blue: #87d1f2; color: var(--ink); background: #112d46; }
+    .heading { padding: 34px 0 20px; }
+    .hint { font-size: 13px; color: var(--muted); }
+    header { min-height: 68px; }
+    .identity { gap: 16px; }
+    .identity img { width: 136px; height: 44px; object-position: left center; }
+    .identity span { border-left: 1px solid var(--line); padding-left: 16px; font-size: 14px; color: var(--muted); }
+    nav { font-size: 14px; gap: clamp(16px, 3vw, 36px); }
+    nav a:hover, footer a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 5px; }
+    #marks { padding: clamp(24px, 3vw, 38px) 0 32px; }
+    #marks:not(.dark), .surface:not(.dark) { background: var(--paper); }
+    .hero-title { display: flex; gap: 18px; align-items: baseline; }
+    .hero-title p { color: var(--muted); font-size: 14px; }
+    .switch { display: flex; padding: 3px; gap: 2px; background: #ddeaf3; border-radius: 9px; flex: none; }
+    .switch button { color: #31546c; border-radius: 6px; font-size: 13px; min-width: 58px; height: 31px; }
+    .switch button[aria-pressed="true"] { background: #fff; color: #112d46; font-weight: 650; box-shadow: 0 1px 3px #112d4621; }
+    .dark .switch { background: #284965; }
+    .dark .switch button:not([aria-pressed="true"]) { color: #def2ff; }
+    .family { text-align: center; margin-top: 7px; }
+    .symbol { display: block; width: min(100%, 22vw, 285px); margin: auto; }
+    .symbol img { width: 100%; aspect-ratio: 1; }
+    .family p { margin: 5px 0 12px; color: var(--muted); font-size: 14px; letter-spacing: .04em; }
+    .links { font: 600 13px/1.5 "Segoe UI", sans-serif; gap: 16px; color: var(--blue); flex-wrap: wrap; }
+    .family .links { justify-content: center; }
+    .links a { border-bottom: 1px solid currentColor; padding: 2px 0; }
+    .links a:hover { color: var(--ink); }
+    .pair { gap: 6%; justify-content: center; }
+    .lockups .heading { padding: 26px 0 0; }
+    .lockups .pair { min-height: 120px; }
+    .lockups .pair a:first-child { width: 64%; }
+    .lockups .pair a:last-child { width: 18%; border-left: 1px solid var(--line); padding-left: 6%; }
+    .lockups img { width: 100%; height: 72px; }
+    .lockups a:hover, .symbol:hover, .banners a:hover img { opacity: .8; }
+    .ruled { border-top: 1px solid var(--line); }
+    .colors { display: grid; grid-template-columns: repeat(7, 1fr); gap: 14px; padding-bottom: 40px; }
+    .tone { text-align: left; font-size: 14px; }
+    .tone::before { content: ""; display: block; height: clamp(70px, 8vw, 108px); margin-bottom: 10px; background: var(--color); box-shadow: inset 0 0 0 1px #112d4614; border-radius: 10px; }
+    .tone:hover::before { outline: 2px solid var(--color); outline-offset: 2px; }
+    .tone code { display: block; font: 13px/1.6 Consolas, ui-monospace, monospace; color: var(--muted); user-select: all; }
+    #sizes .heading { padding-bottom: 14px; }
+    #sizes .hint { margin-bottom: 14px; }
+    .surface { border-radius: 14px; padding: 6px 26px; }
+    .size-row { display: grid; grid-template-columns: 1.3fr repeat(3, 1fr) minmax(128px, 1.4fr) 1.5fr; gap: 8px; align-items: center; }
+    .size-row + .size-row { border-top: 1px solid var(--line); }
+    .size-row strong { font-size: 18px; }
+    .real { display: grid; justify-items: center; padding: 5px 0 12px; gap: 4px; font: 12px/1.4 Consolas, monospace; color: var(--muted); }
+    .real img { align-self: center; }
+    .real:hover, .banners a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 4px; }
+    .size-row .links { gap: 8px 14px; justify-content: end; max-width: 177px; justify-self: end; }
+    .apps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+    .product { gap: 18px; padding: 16px 24px; background: var(--paper); border-radius: 14px; }
+    .product img { width: 88px; height: 88px; }
+    .product h3 { font-size: 19px; margin-bottom: 4px; }
+    .example { padding: 8px 24px; background: #fbfcfd; border-radius: 14px; border: 1px solid #dce7ef; }
+    .example.dark { background: #1e2228; border-color: #1e2228; }
+    .listing { display: flex; align-items: center; gap: 16px; padding: 17px 0; }
+    .listing + .listing { border-top: 1px solid var(--line); }
+    .listing img { width: 48px; height: 48px; }
+    .listing b { font-size: 16px; }
+    .listing p { font-size: 13px; }
+    .listing small { color: var(--muted); }
+    .usage { margin-top: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+    .usage a { text-decoration: underline; text-underline-offset: 3px; }
+    .usage code { color: var(--ink); }
+    .banners a { font-size: 14px; font-weight: 600; }
+    .banners img { width: 100%; aspect-ratio: 10 / 3; border-radius: 9px; margin-bottom: 8px; }
+    footer { margin-top: 36px; padding: 22px 0; font-size: 13px; color: var(--muted); }
+    footer.row, footer nav { flex-wrap: wrap; }
+    .policy { font-size: 13px; color: var(--muted); margin-top: 15px; }
+    .policy a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+    @media (max-width: 900px) {
+      .hero-title { display: block; }
+      .hero-title p { margin-top: 7px; font-size: 13px; }
+      .colors { grid-template-columns: repeat(4, 1fr); }
+      .lockups .pair { min-height: 100px; }
+      .surface { padding: 5px 16px; }
+      .size-row { grid-template-columns: 1fr repeat(3, .75fr) 128px 1fr; }
+      .size-row .links { gap: 6px 10px; max-width: 94px; }
+      .product { gap: 12px; padding: 12px; }
+      .product img { width: 68px; height: 68px; }
+    }
+    @media (max-width: 680px) {
+      header { min-height: 58px; }
+      .identity img { width: 108px; height: 36px; }
+      .identity span, header nav a:nth-child(2), .hero-title p { display: none; }
+      nav { gap: 14px; font-size: 13px; }
+      .heading { padding: 26px 0 16px; flex-wrap: wrap; gap: 6px; }
+      .heading .hint { font-size: 12px; }
+      .switch button { min-width: 46px; }
+      .family { margin-top: 15px; }
+      .symbol { width: 100%; }
+      .family p { font-size: 12px; margin: 5px 0 6px; }
+      .family h3 { font-size: clamp(14px, 4vw, 17px); }
+      .family .links { flex-direction: column; gap: 3px; font-size: 12px; }
+      .lockups .three { grid-template-columns: 1fr; gap: 0; padding: 9px 0; }
+      .lockups .pair { min-height: 78px; }
+      .lockups .pair + .pair { border-top: 1px solid var(--line); }
+      .lockups .pair a:first-child { max-width: 216px; }
+      .lockups .pair a:last-child { width: 66px; padding-left: 16px; }
+      .lockups img { height: 60px; }
+      .colors { gap: 12px 8px; padding-bottom: 26px; }
+      .tone { font-size: 13px; }
+      .tone::before { height: 58px; margin-bottom: 5px; border-radius: 7px; }
+      .tone code { font-size: 11px; }
+      .surface { padding: 0 8px; }
+      .size-row { grid-template-columns: 1fr 1fr 1fr 128px; gap: 0; padding: 14px 0; }
+      .size-row strong, .size-row .links { grid-column: 1 / -1; }
+      .size-row strong { font-size: 16px; margin-left: 7px; }
+      .size-row .links { max-width: none; justify-self: stretch; justify-content: space-around; font-size: 12px; }
+      .real { font-size: 11px; }
+      .apps, .banners { grid-template-columns: 1fr; gap: 14px; }
+      .banners img { margin-bottom: 4px; }
+    }
+    @media (max-width: 360px) {
+      .identity img { width: 92px; }
+      nav { gap: 9px; }
+      .size-row .links { gap: 5px; }
+    }
+  </style>
+</head>
+<body id="top">
+  <header class="wrap row">
+    <div class="identity row">
+      <img src="lockups/bitlumen-light.svg" alt="BitLumen">
+      <span>品牌视觉指南 v1.0.0</span>
+    </div>
+    <nav class="row" aria-label="页面导航">
+      <a href="#marks">标志</a><a href="#lockups">组合</a><a href="#palette">配色</a><a href="#sizes">尺寸</a><a href="#apps">应用</a>
+    </nav>
+  </header>
+  <main>
+    <section id="marks">
+      <div class="wrap">
+        <div class="row">
+          <div class="hero-title"><h1>萤火系列</h1><p>湖蓝色的身体、天蓝色的翅膀和杏橙色的尾灯。</p></div>
+          <div class="switch" role="group" aria-label="标志背景" data-for="marks"></div>
+        </div>
+        <div class="family three"></div>
+        <p class="policy">本系列使用生成式 AI 辅助制作。项目介绍、媒体报道和社区推荐可按<a href="LICENSE.md">品牌资源许可</a>展示原版图形。发布第三方插件时请使用自己的标识，详见<a href="../TRADEMARK.md">品牌标识使用规范</a>。</p>
+      </div>
+    </section>
+    <section id="lockups" class="lockups">
+      <div class="dark">
+        <div class="wrap heading"><h2>组合与单色标志</h2><p class="hint">点击下载 SVG，文字已转曲</p></div>
+        <div class="wrap three" data-lockup="dark" aria-label="深色背景"></div>
+      </div>
+      <div class="wrap three" data-lockup="light" aria-label="浅色背景"></div>
+    </section>
+    <section class="wrap ruled" id="palette">
+      <div class="heading"><h2>品牌配色</h2><p class="hint" role="status">点击色块复制色值</p></div>
+      <div class="colors"></div>
+    </section>
+    <section class="wrap ruled" id="sizes">
+      <div class="heading">
+        <h2>图标实寸</h2>
+        <div class="switch" role="group" aria-label="实寸预览背景" data-for="samples"></div>
+      </div>
+      <p class="hint">以 100% 页面缩放查看。点击图标或尺寸下载透明 PNG。</p>
+      <div id="samples" class="surface"></div>
+    </section>
+    <section class="wrap" id="apps">
+      <div class="heading"><h2>VS Code Marketplace</h2><p class="hint">官方扩展优先使用 256 × 256 px 透明 PNG</p></div>
+      <div class="apps downloads"></div>
+      <p class="hint usage">官方扩展维护者可将对应 PNG 放入扩展目录并命名为 <code>images/icon.png</code>，在 <code>package.json</code> 中设置 <code>"icon": "images/icon.png"</code>，再将该路径加入已有的 <code>files</code> 数组。
+        <a href="https://code.visualstudio.com/api/references/extension-manifest" rel="noreferrer">清单规范</a> ·
+        <a href="https://code.visualstudio.com/api/working-with-extensions/publishing-extension" rel="noreferrer">发布指南</a>
+      </p>
+      <div class="heading"><h2>扩展列表示例</h2><p class="hint">商店版图标缩至 48 px</p></div>
+      <div class="apps listings"></div>
+      <div class="heading"><h2>横幅</h2><p class="hint">1600 × 480 px · 点击下载 PNG</p></div>
+      <div class="three banners"></div>
+    </section>
+  </main>
+  <footer class="wrap ruled row">
+    <span>BitLumen · 萤火系列 v1.0.0</span>
+    <nav class="row" aria-label="使用说明"><a href="README.md">素材说明</a><a href="LICENSE.md">品牌许可</a><a href="../TRADEMARK.md">标识规范</a><a href="#top">返回顶部 ↑</a></nav>
+  </footer>
+  <script>
+    const products = [
+      { id: 'bitlumen', name: 'BitLumen', detail: '品牌主标' },
+      { id: 'gitlume', name: 'GitLume', detail: '提交分支' },
+      { id: 'editlume', name: 'EditLume', detail: '智能魔笔与四角星' }
+    ];
+    const colors = [
+      ['湖蓝', '#2886C7'], ['天蓝', '#87D1F2'], ['杏橙', '#FFAF49'], ['暖白', '#FFF6E7'],
+      ['墨蓝', '#112D46'], ['雾白', '#F3F9FD'], ['纯白', '#FFFFFF']
+    ];
+    const render = (selector, template, items = products) => {
+      document.querySelector(selector).innerHTML = items.map(template).join('');
+    };
+    render('.family', ({id, name, detail}) => `
+      <article>
+        <a class="symbol" href="marks/${id}.svg" download aria-label="下载 ${name} 彩色标志 SVG">
+          <img src="marks/${id}.svg" alt="${name} ${detail}">
+        </a>
+        <h3>${name}</h3><p>${detail}</p>
+        <div class="links">
+          <a href="marks/${id}.svg" download>SVG</a>
+          <a href="png/${id}/1024.png" download="${id}-1024.png">PNG 1024</a>
+        </div>
+      </article>`);
+    for (const theme of ['dark', 'light']) {
+      const variant = theme === 'dark' ? 'white' : 'ink';
+      render(`[data-lockup="${theme}"]`, ({id, name}) => `
+        <div class="pair">
+          <a href="lockups/${id}-${theme}.svg" download>
+            <img src="lockups/${id}-${theme}.svg" alt="下载 ${name} ${theme === 'dark' ? '深底' : '浅底'}组合标志">
+          </a>
+          <a href="marks/${id}-${variant}.svg" download>
+            <img src="marks/${id}-${variant}.svg" alt="下载 ${name} ${variant === 'white' ? '纯白' : '墨蓝'}单色标志">
+          </a>
+        </div>`);
+    }
+    render('.colors', ([label, hex]) => `
+      <button type="button" class="tone" style="--color:${hex}" aria-label="复制${label} ${hex}">
+        ${label}<code>${hex}</code>
+      </button>`, colors);
+    render('#samples', ({id, name}) => `
+      <div class="size-row">
+        <strong>${name}</strong>
+        ${[16, 32, 48, 128].map(size => `
+          <a class="real" href="png/${id}/${size}.png" download="${id}-${size}.png">
+            <img width="${size}" height="${size}" src="png/${id}/${size}.png" alt="${name}">${size} px
+          </a>`).join('')}
+        <div class="links">
+          ${[24, 64, 256, 512].map(size => `<a href="png/${id}/${size}.png" download="${id}-${size}.png">${size} px</a>`).join('')}
+        </div>
+      </div>`);
+    render('.downloads', ({id, name}) => `
+      <div class="product">
+        <img src="marketplace/${id}/icon.png" alt="${name} 插件图标">
+        <div><h3>${name}</h3>
+          <div class="links">
+            <a href="marketplace/${id}/icon.png" download="${id}-icon-256.png">256 px ↓</a>
+            <a href="marketplace/${id}/icon-128.png" download="${id}-icon-128.png">128 px ↓</a>
+          </div>
+        </div>
+      </div>`, products.slice(1));
+    const listing = products.slice(1).map(({ id, name }) => `
+      <div class="listing">
+        <img src="marketplace/${id}/icon.png" alt="">
+        <div><b>${name}</b>
+          <p>${id === 'gitlume' ? '查看提交图、文件历史与代码归属' : '行内代码补全与下一处编辑建议'}</p>
+          <small>BitLumen</small></div>
+      </div>`).join('');
+    render('.listings', mode => `<div class="example ${mode}">${listing}</div>`, ['light', 'dark']);
+    render('.banners', ({id, name}) => `
+      <a href="banners/${id}.png" download="${id}-banner.png">
+        <img loading="lazy" src="banners/${id}.png" alt="${name} 横幅">${name} ↓
+      </a>`);
+
+    for (const group of document.querySelectorAll('.switch')) {
+      const target = document.getElementById(group.dataset.for);
+      for (const [label, dark] of [['浅底', false], ['深底', true]]) {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.setAttribute('aria-pressed', !dark);
+        button.addEventListener('click', () => {
+          target.classList.toggle('dark', dark);
+          for (const item of group.children) item.setAttribute('aria-pressed', item === button);
+        });
+        group.append(button);
+      }
+    }
+    const feedback = document.querySelector('#palette [role="status"]');
+    let reset;
+    for (const tone of document.querySelectorAll('.tone')) {
+      tone.addEventListener('click', async () => {
+        const code = tone.querySelector('code');
+        clearTimeout(reset);
+        try {
+          await navigator.clipboard.writeText(code.textContent);
+          feedback.textContent = `已复制 ${code.textContent}`;
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(code);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          feedback.textContent = '已选中色值，请手动复制';
+        }
+        reset = setTimeout(() => { feedback.textContent = '点击色块复制色值'; }, 2400);
+      });
+    }
+  </script>
+</body>
+</html>
