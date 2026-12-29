@@ -92,6 +92,8 @@ npm run test:vsix
 
 验证通过后，当前目录只保留最新的 `gitlume-<版本号>.vsix`，自动清理 `out/`、`dist/` 和当前目录的 `*.tsbuildinfo`。替换或删除前会核对包内发布者、插件名和版本。验证失败时保留原包和构建现场。单独执行 `npm run package` 只打包，不验证或清理。
 
+构建时会校验并同步仓库中的 `branding/marketplace/gitlume/icon.png`，无需手动复制图标。
+
 用 VS Code 打开此目录后按 F5 可调试扩展。
 
 | 验证命令 | 用途 |

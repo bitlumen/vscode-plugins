@@ -44,6 +44,34 @@
 - 每个插件只保留最新版本的安装包。按插件标识和语义化版本识别旧包，避免按修改时间或文件名排序。同版本重打包时，先验证临时包，通过后再替换原包。
 - 清理范围限于本插件明确指定的可再生文件和目录。保留源码、依赖和其他插件的文件。打包或验证失败时保留原包和构建现场。若发现更高版本、目标路径异常或清理失败，报告原因，避免误删。
 
+## 发布命令
+
+在仓库根目录用 PowerShell 执行。两个插件独立发布，按需选择其中一个。
+
+### 本地演练
+
+按插件 README 准备开发环境后，运行对应命令。演练会核对版本、运行单元测试、打包并在隔离的 VS Code 环境中验证安装，不会上传。
+
+```powershell
+npm --prefix .\editlume run release:dry-run
+npm --prefix .\gitlume run release:dry-run
+```
+
+### 推送发布标签
+
+**推送标签会触发正式发布。** 先确认当前提交已包含目标插件的版本更新，`package.json` 与 `package-lock.json` 版本一致，且该版本尚未发布。
+
+下面的命令从当前提交读取版本，生成 `editlume-v<版本>` 或 `gitlume-v<版本>` 标签。发布 GitLume 时将首行改为 `$plugin = 'gitlume'`。
+
+```powershell
+$plugin = 'editlume'
+$version = (git show "HEAD:${plugin}/package.json" | ConvertFrom-Json).version
+if ($LASTEXITCODE -ne 0 -or -not $version) { throw '无法读取待发布版本' }
+$tag = "$plugin-v$version"
+git tag $tag HEAD
+if ($LASTEXITCODE -eq 0) { git push origin "refs/tags/$tag" }
+```
+
 ## 提交与版本
 
 一次提交表达一个可独立验证和回退的意图。相关实现、测试与文档一同提交，互不相关的改动分开提交。评审说明应交代变更动机、验证结果和需要关注的兼容性影响。

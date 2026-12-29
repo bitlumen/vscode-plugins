@@ -5,6 +5,12 @@
   "version": "0.1.1",
   "license": "SEE LICENSE IN dist/LICENSE.txt",
   "publisher": "bitlumen",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bitlumen/vscode-plugins.git",
+    "directory": "editlume"
+  },
   "private": true,
   "engines": { "vscode": "^1.95.0" },
   "categories": ["Programming Languages", "Other"],
@@ -350,11 +356,12 @@
   "scripts": {
     "compile": "tsc -p . && node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
-    "test": "npm run compile && node --test test/*.test.cjs ../scripts/verify-vsix.test.cjs",
+    "test": "npm run compile && node --test test/*.test.cjs ../scripts/*.test.cjs",
     "test:host": "npm run compile && node scripts/test-host.cjs",
     "test:vsix": "node ../scripts/verify-vsix.cjs",
+    "release:dry-run": "node ../scripts/release.cjs --dry-run",
     "vscode:prepublish": "npm run compile",
-    "package": "vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links"
+    "package": "vsce package --no-dependencies --no-rewrite-relative-links"
   },
   "devDependencies": {
     "@types/node": "20.19.43",
@@ -368,5 +375,5 @@
     "yauzl": "3.4.0",
     "yazl": "2.5.1"
   },
-  "files": ["dist/extension.js", "dist/LICENSE.txt", "dist/THIRD_PARTY_NOTICES.txt"]
+  "files": ["dist/extension.js", "dist/LICENSE.txt", "dist/THIRD_PARTY_NOTICES.txt", "images/icon.png"]
 }

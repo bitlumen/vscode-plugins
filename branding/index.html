@@ -191,7 +191,7 @@
     <section class="wrap" id="apps">
       <div class="heading"><h2>VS Code Marketplace</h2><p class="hint">官方扩展优先使用 256 × 256 px 透明 PNG</p></div>
       <div class="apps downloads"></div>
-      <p class="hint usage">官方扩展维护者可将对应 PNG 放入扩展目录并命名为 <code>images/icon.png</code>，在 <code>package.json</code> 中设置 <code>"icon": "images/icon.png"</code>，再将该路径加入已有的 <code>files</code> 数组。
+      <p class="hint usage">官方插件只需维护 <code>branding/marketplace/插件名/icon.png</code>。打包时会校验 256 × 256 PNG 并自动同步到插件目录下的 <code>images/icon.png</code>。
         <a href="https://code.visualstudio.com/api/references/extension-manifest" rel="noreferrer">清单规范</a> ·
         <a href="https://code.visualstudio.com/api/working-with-extensions/publishing-extension" rel="noreferrer">发布指南</a>
       </p>

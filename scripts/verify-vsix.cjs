@@ -126,25 +126,47 @@ async function verifyVsix(directory, buildAndTest) {
     for (const file of files) fs.unlinkSync(file);
     for (const dir of outputs) fs.rmSync(dir, { recursive: true, maxRetries: 3 });
     console.log(`Verified ${path.basename(target)}. Removed ${files.length} obsolete files and ${outputs.length} build directories.`);
+    return target;
   } finally {
     fs.rmSync(candidate, { force: true });
   }
 }
 
-if (require.main === module) {
+function pluginRoot() {
   const root = fs.realpathSync(process.cwd());
   if (path.dirname(root) !== fs.realpathSync(path.join(__dirname, '..'))) {
     throw new Error('Run the verification script from a plugin directory.');
   }
-  verifyVsix(root, candidate => {
-    const options = { stdio: 'inherit', windowsHide: true };
+  return root;
+}
+
+async function verifyPlugin(root, { runTests = false, run = execFileSync, env = process.env } = {}) {
+  // Windows environment names are case-insensitive, unlike plain object keys.
+  const buildEnv = { ...env };
+  for (const key of Object.keys(buildEnv)) {
+    if (/^(VSCE_PAT|ACTIONS_ID_TOKEN_REQUEST_TOKEN|AZURE_CLIENT_SECRET|AZURE_CLIENT_CERTIFICATE_PASSWORD)$/i.test(key)) {
+      delete buildEnv[key];
+    }
+  }
+  const options = { cwd: root, env: buildEnv, stdio: 'inherit', windowsHide: true };
+  let built;
+  const target = await verifyVsix(root, candidate => {
+    if (runTests) run(process.execPath, [process.env.npm_execpath, 'test'], options);
     const args = ['run', 'package', '--', '--out', path.basename(candidate)];
-    execFileSync(process.execPath, [process.env.npm_execpath, ...args], options);
-    execFileSync(process.execPath, ['scripts/test-host.cjs', '--installed', candidate], options);
-  }).catch(error => {
+    run(process.execPath, [process.env.npm_execpath, ...args], options);
+    if (!fs.lstatSync(candidate).isFile()) throw new Error(`Unsafe VSIX path: ${candidate}`);
+    built = fs.readFileSync(candidate);
+    run(process.execPath, ['scripts/test-host.cjs', '--installed', candidate], options);
+    if (!built.equals(fs.readFileSync(candidate))) throw new Error('VSIX changed during installation tests');
+  });
+  return { target, bytes: built };
+}
+
+if (require.main === module) {
+  verifyPlugin(pluginRoot()).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });
 }
 
-module.exports = { verifyVsix };
+module.exports = { pluginRoot, verifyPlugin, verifyVsix };

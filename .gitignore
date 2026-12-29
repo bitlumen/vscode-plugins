@@ -8,6 +8,10 @@ coverage/
 *.tsbuildinfo
 *.log
 
+# 由 branding/marketplace/ 中的原图生成
+/editlume/images/icon.png
+/gitlume/images/icon.png
+
 # 本地环境变量
 .env
 .env.*

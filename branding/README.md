@@ -42,14 +42,6 @@ BitLumen 使用单翅萤火虫。GitLume 右侧的三枚节点表示提交分支
 
 [扩展清单规范](https://code.visualstudio.com/api/references/extension-manifest)要求图标至少为 128 × 128 像素，高分屏使用 256 × 256。[发布指南](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)建议将 PNG 包含在扩展中，通过相对路径引用。发布工具不接受 SVG 作为插件图标。
 
-1. 官方扩展维护者可从 `marketplace/<插件名>/icon.png` 选取对应图标，复制到插件目录下的 `images/icon.png`。第三方插件请使用自己的标识。
-2. 在该插件的 `package.json` 顶层加入下面的字段，并把 `images/icon.png` 追加到现有 `files` 数组。保留原有构建文件列表。
-3. 打包后检查 VSIX 内的 `extension/images/icon.png`，再验证扩展列表显示效果。
+更新官方插件的市场图标时，只需替换 [EditLume 原图](marketplace/editlume/icon.png) 或 [GitLume 原图](marketplace/gitlume/icon.png)。第三方插件请使用自己的标识。
 
-```json
-{
-  "icon": "images/icon.png"
-}
-```
-
-各尺寸 PNG 由矢量母版导出。每个扩展只需引用一个图标文件。
+编译和打包时，[同步脚本](../scripts/marketplace-icon.cjs) 检查 PNG 格式、256 × 256 尺寸及插件清单中的 `icon` 和 `files`，再生成插件目录下的 `images/icon.png`。生成文件由 Git 忽略。运行 `npm run test:vsix` 时，安装测试会核对图标路径，并逐字节比较已安装图标与原图。

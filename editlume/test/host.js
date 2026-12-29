@@ -70,10 +70,14 @@ async function testEditing(root, calls) {
   }, 'native inline acceptance');
   report('Native inline suggestion accepted via Chat Completions SSE');
 
+  async function focusForTyping(label) {
+    await command('workbench.action.focusActiveEditorGroup');
+    await waitFor(() => vscode.window.state.focused && vscode.window.activeTextEditor === editor &&
+      editor.selection.isEmpty && editor.selection.active.isEqual(doc.lineAt(2).range.end), label);
+  }
+
   await setAuto('completion', true);
-  await command('workbench.action.focusActiveEditorGroup');
-  await waitFor(() => vscode.window.state.focused && vscode.window.activeTextEditor === editor && editor.selection.isEmpty &&
-    editor.selection.active.isEqual(doc.lineAt(2).range.end), 'cursor after inline acceptance');
+  await focusForTyping('cursor after inline acceptance');
   const previous = calls.length;
   await vscode.commands.executeCommand('type', { text: ' // ' });
   await waitFor(() => doc.lineAt(2).text === 'const total = 42; // ', 'typed text in sample editor');
@@ -82,6 +86,7 @@ async function testEditing(root, calls) {
   await command('editor.action.inlineSuggest.hide');
   await setAuto('completion', 'false');
   const disabledCount = calls.length;
+  await focusForTyping('cursor before typing with invalid auto setting');
   await vscode.commands.executeCommand('type', { text: 'disabled' });
   await waitFor(() => doc.lineAt(2).text.endsWith(' // disabled'), 'typed with invalid auto setting');
   await delay(800);
@@ -181,6 +186,9 @@ exports.run = async function () {
     if (process.env.EDITLUME_INSTALLED === '1') {
       assert.equal(path.basename(path.dirname(extension.extensionPath)), 'extensions');
       assert.equal(extension.packageJSON.version, require('../package.json').version);
+      assert.equal(extension.packageJSON.icon, 'images/icon.png');
+      assert.deepEqual(fs.readFileSync(path.join(extension.extensionPath, extension.packageJSON.icon)),
+        fs.readFileSync(path.resolve(__dirname, '../../branding/marketplace/editlume/icon.png')));
       assert.equal(extension.packageJSON.license, 'SEE LICENSE IN dist/LICENSE.txt');
       assert.deepEqual(fs.readFileSync(path.join(extension.extensionPath, 'dist/LICENSE.txt')),
         fs.readFileSync(path.resolve(__dirname, '../../LICENSE')));

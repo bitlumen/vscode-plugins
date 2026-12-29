@@ -3,6 +3,7 @@ import { build as vite } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { copyFile, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { syncMarketplaceIcon } from '../../scripts/marketplace-icon.cjs';
 
 const watch = process.argv.includes('--watch');
 const host = {
@@ -10,6 +11,7 @@ const host = {
   platform: 'node', target: 'node20', format: 'cjs', bundle: true,
   external: ['vscode'], sourcemap: 'external', legalComments: 'inline', logLevel: 'info',
 };
+syncMarketplaceIcon(process.cwd());
 await mkdir('dist', { recursive: true });
 await copyFile(new URL('../../LICENSE', import.meta.url), 'dist/LICENSE.txt');
 if (watch) await (await context(host)).watch();
