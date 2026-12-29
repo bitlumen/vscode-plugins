@@ -4,7 +4,9 @@ import * as vscode from 'vscode';
 import { Cancelled, UserError, gitPath } from '../git/client';
 import { changePath, nestedPaths } from '../git/types';
 import { ensureOpen, keyOf, type Context } from '../git/repositories';
-import { ensureSame, requireStaged, sameChanges, staged, unstagePaths, verifyCommit, WriteQueue, type IndexState } from './state';
+import {
+  ensureSame, readIndex, requireStaged, sameChanges, staged, unstagePaths, verifyCommit, WriteQueue, type IndexState,
+} from './state';
 import { preparePush, upstream, verifyPush, type Target } from './push';
 import { commitGroup, type Group } from './split';
 
@@ -39,8 +41,9 @@ export class CommitWorkflow implements vscode.Disposable {
 
   async stage(ctx: Context, undo: boolean): Promise<void> {
     const { repo, git } = ctx;
-    const snapshot = undo ? await staged(git) : undefined;
-    const choices = snapshot ? snapshot.changes.map(change => {
+    const read = undo ? staged : readIndex;
+    const snapshot = await read(git);
+    const choices = undo ? snapshot.changes.map(change => {
       const paths = unstagePaths(change);
       return { label: paths.join(' → '), paths };
     }) : Array.from(new Set([...repo.state.workingTreeChanges, ...repo.state.untrackedChanges]
@@ -59,8 +62,7 @@ export class CommitWorkflow implements vscode.Disposable {
     }
     await this.queue.run(keyOf(ctx), async () => {
       const files = [...paths].map(file => path.join(git.root, file));
-      if (snapshot) ensureSame(snapshot, await staged(git));
-      else {
+      if (!undo) {
         // A deleted file can become a directory while the picker is open.
         // Adding that path recursively could include unlisted, untracked files.
         for (const file of files) {
@@ -70,6 +72,7 @@ export class CommitWorkflow implements vscode.Disposable {
           if (stat?.isDirectory()) throw new UserError('所选路径包含目录，请在源代码管理中逐项核对后暂存。');
         }
       }
+      ensureSame(snapshot, await read(git));
       ensureOpen(ctx);
       if (undo) await repo.revert(files);
       else await repo.add(files);
@@ -159,6 +162,7 @@ export class CommitWorkflow implements vscode.Disposable {
         detail: [
           git.root, `本地提交  ${plan.head.slice(0, 12)}`, `预计推送  ${count}，包含此前未推送的提交。`,
           plan.behind ? `本地记录显示落后 ${plan.behind} 个提交，普通推送可能被拒绝。` : '数量根据本地记录计算，远端可能已有更新。',
+          plan.followTags ? '已启用 push.followTags，Git 还可能推送此分支历史中远端缺少的附注标签。' : '',
           plan.setUpstream ? '推送成功后将建立上游跟踪。' : '',
         ].filter(Boolean).join('\n'),
       }, '确认推送');

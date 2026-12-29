@@ -122,6 +122,37 @@ test('truncated, failed, malformed and oversized outputs are never returned as s
   }
 });
 
+test('incomplete messages and refusal events never turn partial text into edits', async t => {
+  const samples = [
+    JSON.stringify({ ...output, output: [{ ...output.output[1], status: 'incomplete' }] }),
+    sse({ type: 'response.output_text.delta', delta: 'partial code' }) +
+      sse({ type: 'response.refusal.delta', delta: 'private refusal' }) +
+      sse({ type: 'response.completed', response: { status: 'completed' } })
+  ];
+  const { send } = await serve(t, (res, n) => {
+    if (n === 2) res.setHeader('Content-Type', 'text/event-stream');
+    res.end(samples[n - 1]);
+  });
+  for (const stream of [false, true]) {
+    await assert.rejects(send({ protocol: 'responses', stream }), error =>
+      error instanceof ApiError && !error.message.includes('private refusal'));
+  }
+});
+
+test('discard echoed credentials even when the text arrives in separate chunks', async t => {
+  const apiKey = 'dummy-private-test-key';
+  const { send } = await serve(t, (res, n) => {
+    if (n === 1) return res.end(JSON.stringify({ choices: [{ message: { content: 'const key = "' + apiKey + '";' } }] }));
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.end(sse({ choices: [{ delta: { content: apiKey.slice(0, 7) } }] }) +
+      sse({ choices: [{ delta: { content: apiKey.slice(7) }, finish_reason: 'stop' }] }) + 'data: [DONE]\n\n');
+  });
+  for (const stream of [false, true]) {
+    await assert.rejects(send({ apiKey, stream }), error =>
+      error instanceof ApiError && !error.message.includes(apiKey));
+  }
+});
+
 test('redirects are never followed, rate limits are honored and errors exclude response bodies', async t => {
   const { send, calls } = await serve(t, (res, n) => {
     if (n === 1) res.writeHead(307, { Location: '/redirect' });

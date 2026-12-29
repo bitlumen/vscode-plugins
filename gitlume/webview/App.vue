@@ -249,9 +249,9 @@ onUnmounted(() => {
       <span>提交说明</span><span class="who">作者</span><span class="when">日期</span><span class="hash">提交 ID</span>
     </div>
     <div class="scroll" ref="scroller" tabindex="0" role="listbox" aria-label="提交列表" @scroll.passive="scroll"
-      @keydown.down.prevent="jump((selected ? rows.indexOf(selected) : -1) + 1)"
-      @keydown.up.prevent="jump((selected ? rows.indexOf(selected) : 1) - 1)"
-      @keydown.enter.prevent="selected && select(selected)">
+      @keydown.down.self.prevent="jump((selected ? rows.indexOf(selected) : -1) + 1)"
+      @keydown.up.self.prevent="jump((selected ? rows.indexOf(selected) : 1) - 1)"
+      @keydown.enter.self.prevent="selected && select(selected)">
       <div class="virtual" :style="{ height: rows.length * rowHeight + 'px' }">
         <div v-for="(r,i) in visible" :key="r.id" class="row item" role="option" :aria-selected="r.id === selected?.id"
           :class="{ selected:r.id===selected?.id, dim:filtering && !matches(r), hit:filtering && matches(r), base:r.id===pinned }"

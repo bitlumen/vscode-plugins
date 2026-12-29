@@ -24,9 +24,11 @@ function fixture(t) {
       isTrusted: true,
       getConfiguration: () => ({
         get: (key, fallback) => values.get(key) ?? fallback,
+        inspect: key => ({ globalValue: values.get(key) }),
         update(key, value, target) {
           assert.equal(target, 1);
-          values.set(key, value);
+          if (value === undefined) values.delete(key);
+          else values.set(key, value);
         }
       })
     },
@@ -71,8 +73,54 @@ function fixture(t) {
     assert.doesNotMatch(JSON.stringify([...values, ...messages]), /test-key/);
   }
   const query = role => service.query(role, { system: 'system', user: 'test' }, new AbortController().signal);
-  return { values, store, run, query, requests, service, vscode };
+  return { values, store, secrets, messages, run, query, requests, service, vscode };
 }
+
+test('a failed second credential write restores both original connections without logging secrets', async t => {
+  const { values, store, secrets, messages, run, query, requests } = fixture(t);
+  await run('configure', 0, 0, 'https://first.example/v1', 'fast', 'edit', 'test-key-before');
+  const originalSettings = new Map(values);
+  const originalSecrets = new Map(store);
+  const write = secrets.store;
+  secrets.store = (id, value) => {
+    if (id.endsWith('nextEdit') && value.includes('test-key-new')) throw new Error('test-key-new');
+    return write(id, value);
+  };
+  await run('configure', 0, 0, 'https://other.example/v1', 'second', 'another', 'test-key-new');
+  assert.deepEqual(values, originalSettings);
+  assert.deepEqual(store, originalSecrets);
+  assert.match(messages.at(-1), /恢复/);
+  await query('completion');
+  await query('nextEdit');
+  assert.deepEqual(requests.map(([url, , model]) => [url, model]), [
+    ['https://first.example/v1/chat/completions', 'fast'],
+    ['https://first.example/v1/chat/completions', 'edit']
+  ]);
+});
+
+test('a failed first setup leaves no new settings or key', async t => {
+  const { values, store, secrets, run } = fixture(t);
+  secrets.store = () => { throw new Error('storage unavailable'); };
+  await run('configure', 1, 0, 'https://one.example/v1', 'fast', 'test-key-1');
+  assert.equal(values.size, 0);
+  assert.equal(store.size, 0);
+});
+
+test('rollback preserves concurrent settings changes and leaves incomplete connections disabled', async t => {
+  const { values, secrets, messages, run, query, requests } = fixture(t);
+  await run('configure', 1, 0, 'https://one.example/v1', 'fast', 'test-key-1');
+  secrets.store = () => {
+    values.set('completion.model', 'user-edited');
+    throw new Error('storage unavailable');
+  };
+  await run('configure', 1, 0, 'https://two.example/v1', 'other', 'test-key-2');
+  assert.equal(values.get('completion.model'), 'user-edited');
+  assert.equal(values.get('completion.baseUrl'), 'https://one.example/v1');
+  assert.equal(values.get('completion.enabled'), false);
+  assert.match(messages.at(-1), /部分设置无法恢复/);
+  await query('completion');
+  assert.equal(requests.length, 0);
+});
 
 test('wizard binds two role-specific models and supports independent endpoint and key rotation', async t => {
   const { values, store, run, query, requests } = fixture(t);

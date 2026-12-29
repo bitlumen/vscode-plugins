@@ -82,6 +82,7 @@ function responseResult(data: Fields, fallback?: string): Result {
   if (Array.isArray(data.output)) {
     for (const item of data.output.map(fields)) {
       if (item.type !== 'message') continue;
+      if (item.status != null && item.status !== 'completed') incomplete();
       if (!Array.isArray(item.content)) invalid();
       for (const part of item.content.map(fields)) {
         if (part.type === 'refusal') incomplete();
@@ -176,7 +177,8 @@ async function read(response: Response, protocol: Protocol): Promise<Result> {
       result.text += event.delta;
     } else if (event.type === 'response.completed') {
       return responseResult(fields(event.response), result.text || undefined);
-    } else if (event.type === 'response.failed' || event.type === 'response.incomplete') {
+    } else if (event.type === 'response.failed' || event.type === 'response.incomplete' ||
+               event.type === 'response.refusal.delta' || event.type === 'response.refusal.done') {
       incomplete();
     }
   }
@@ -202,7 +204,11 @@ export async function request(connection: Connection, prompt: Prompt, signal: Ab
       void response.body?.cancel().catch(() => undefined);
       throw httpError(response);
     }
-    return await read(response, connection.protocol);
+    const result = await read(response, connection.protocol);
+    if (connection.apiKey && result.text.includes(connection.apiKey)) {
+      throw new ApiError('模型回复包含当前 API Key，已丢弃本次建议。');
+    }
+    return result;
   } catch (error) {
     if (signal.aborted) throw Object.assign(new Error('请求已取消。'), { name: 'AbortError' });
     if (timeout.signal.aborted) throw new ApiError('API 请求超时。', 5_000);

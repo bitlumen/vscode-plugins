@@ -17,6 +17,10 @@ function setting(settings: vscode.WorkspaceConfiguration, key: string, fallback:
   return Number.isInteger(value) ? Math.max(min, Math.min(value, max)) : fallback;
 }
 
+function singleCursorAt(editor: vscode.TextEditor, position: vscode.Position): boolean {
+  return editor.selections.length === 1 && editor.selection.isEmpty && editor.selection.active.isEqual(position);
+}
+
 function cursorContext(
   document: vscode.TextDocument, position: vscode.Position, settings: vscode.WorkspaceConfiguration,
 ): CursorContext {
@@ -58,8 +62,8 @@ export class Completion implements vscode.InlineCompletionItemProvider, vscode.D
       }),
       vscode.window.onDidChangeActiveTextEditor(() => this.cancel()),
       vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => {
-        if (this.pending?.document === textEditor.document &&
-            !this.pending.position.isEqual(textEditor.selection.active)) this.cancel();
+        if (this.pending && textEditor === vscode.window.activeTextEditor &&
+            !singleCursorAt(textEditor, this.pending.position)) this.cancel();
       }),
       vscode.workspace.onDidCloseTextDocument(document => {
         if (document === this.pending?.document || document === this.change?.document) this.reset();
@@ -85,10 +89,13 @@ export class Completion implements vscode.InlineCompletionItemProvider, vscode.D
   }
 
   private async predict(
-    context: CursorContext, wait: number, manual: boolean, signal: AbortSignal,
+    context: CursorContext, wait: number, manual: boolean, signal: AbortSignal, current: () => boolean,
   ): Promise<string | undefined> {
     try {
-      if (wait > 0) await delay(wait, undefined, { signal });
+      if (wait > 0) {
+        await delay(wait, undefined, { signal });
+        if (!current()) return;
+      }
       if (!signal.aborted) return await this.runtime.query('completion', completionPrompt(context), signal, manual);
     } catch (error) {
       if (!signal.aborted) throw error;
@@ -101,12 +108,12 @@ export class Completion implements vscode.InlineCompletionItemProvider, vscode.D
     token: vscode.CancellationToken,
   ): Promise<vscode.InlineCompletionItem[]> {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document !== document || context.selectedCompletionInfo ||
-        token.isCancellationRequested || !this.runtime.allowed(document, 'completion')) return [];
+    if (!editor || context.selectedCompletionInfo || token.isCancellationRequested) return [];
     const version = document.version;
-    const current = () => !token.isCancellationRequested && !document.isClosed && document.version === version &&
-      vscode.window.activeTextEditor === editor && editor.selections.length === 1 &&
-      editor.selection.isEmpty && editor.selection.active.isEqual(position);
+    // A debounced request can serve multiple consumers with independent cancellation tokens.
+    const current = () => editor.document === document && !document.isClosed && document.version === version &&
+      vscode.window.activeTextEditor === editor && singleCursorAt(editor, position) &&
+      this.runtime.allowed(document, 'completion');
     if (!current()) return [];
 
     const manual = context.triggerKind === vscode.InlineCompletionTriggerKind.Invoke;
@@ -129,7 +136,7 @@ export class Completion implements vscode.InlineCompletionItemProvider, vscode.D
         const wait = manual ? 0 : setting(settings, 'completion.debounceMs', 220, 0, 10000) - elapsed;
         job = this.pending = {
           document, position, version, controller, consumers: 0,
-          result: this.predict(cursor, wait, manual, controller.signal),
+          result: this.predict(cursor, wait, manual, controller.signal, current),
         };
       }
       job.consumers++;
@@ -138,7 +145,7 @@ export class Completion implements vscode.InlineCompletionItemProvider, vscode.D
       });
       try {
         const raw = await job.result;
-        if (!raw || !current() || job.controller.signal.aborted) return [];
+        if (!raw || token.isCancellationRequested || job.controller.signal.aborted || !current()) return [];
         text = cleanCompletion(raw, cursor, setting(settings, 'completion.maxLines', 8, 1, 50));
         if (!text) return [];
         if (document.eol === vscode.EndOfLine.CRLF) text = text.replace(/\n/g, '\r\n');

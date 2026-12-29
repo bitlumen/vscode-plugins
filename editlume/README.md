@@ -4,10 +4,10 @@ EditLume 在 VS Code 中提供行内代码补全和同文件的下一处编辑�
 
 ## 安装
 
-需要 VS Code 桌面版 1.95 或更高版本。在「扩展」视图的「…」菜单中选择「从 VSIX 安装」，打开 `editlume-0.1.0.vsix`。也可以在安装包所在目录执行以下命令。
+需要 VS Code 桌面版 1.95 或更高版本。在「扩展」视图的「…」菜单中选择「从 VSIX 安装」，打开 `editlume-0.1.1.vsix`。也可以在安装包所在目录执行以下命令。
 
 ```sh
-code --install-extension editlume-0.1.0.vsix
+code --install-extension editlume-0.1.1.vsix
 ```
 
 ## 配置模型
@@ -37,7 +37,7 @@ code --install-extension editlume-0.1.0.vsix
 
 灰字、IntelliSense 建议列表和代码片段优先使用 `Tab`。若要让下一处编辑单独使用快捷键，将 `editlume.nextEdit.useTab` 设为 `false`，用 `Alt+]` 跳转、`Alt+Enter` 接受。也可点击状态栏的行号提示执行对应操作。
 
-例如，把一处 `user.name` 改成 `user.displayName` 后，模型可能建议同步修改同一文件中的 `console.log(user.name)`。跳转和预览都不会写入文件。确认后只替换标记的范围，一次撤销即可恢复。移动光标、修改文档或切换编辑器会使当前建议失效。
+例如，把一处 `user.name` 改成 `user.displayName` 后，模型可能建议同步修改同一文件中的 `console.log(user.name)`。跳转和预览都不会写入文件。确认后只替换标记的范围，一次撤销即可恢复。移动光标、修改文档或切换编辑器会使当前建议失效。分栏查看同一文件时，在非活动分栏移动光标不会取消当前分栏的行内补全。
 
 ## 设置示例
 
@@ -77,6 +77,8 @@ code --install-extension editlume-0.1.0.vsix
 
 ## 常见问题
 
+- **配置向导保存失败**　向导会尝试恢复原设置和密钥。若提示部分设置无法恢复，请先核对各功能的地址、模型和密钥，再启用建议。向导会保留保存期间由其他窗口修改的值。
+- **建议被丢弃**　如果模型返回未完成、拒绝生成的结果，或在建议中回传当前 API Key，EditLume 会丢弃本次回复。含有异常控制字符或双向文本控制符的代码也不会写入编辑器。
 - **没有灰字**　确认已启用 `editor.inlineSuggest.enabled` 和 `editlume.completion.enabled`，检查工作区信任状态与文件排除规则。悬停在状态栏的 EditLume 上可查看连接错误。
 - **请求失败或超时**　核对协议、最终地址和模型 ID。若服务不支持 SSE，请关闭相应的 `stream`。推理模型可能需要更大的 `maxTokens` 或更长的 `timeoutMs`。
 - **没有下一处编辑建议**　模型可以返回 `{"edit":null}`。如果响应格式错误、目标原文无法唯一定位、建议直接撤销刚才的修改或文档已经变化，EditLume 会丢弃该建议。
@@ -88,14 +90,16 @@ code --install-extension editlume-0.1.0.vsix
 ```sh
 npm ci
 npm test
-npm run package
+npm run test:vsix
 ```
 
-生成的 `editlume-<版本号>.vsix` 位于当前目录。用 VS Code 打开该目录，按 F5 可启动扩展开发宿主。
+验证通过后，当前目录只保留最新的 `editlume-<版本号>.vsix`，自动清理 `out/`、`dist/` 和当前目录的 `*.tsbuildinfo`。验证失败时保留原包和构建现场。单独执行 `npm run package` 只打包，不验证或清理。
+
+用 VS Code 打开该目录，按 F5 可启动扩展开发宿主。
 
 | 验证命令 | 用途 |
 | --- | --- |
 | `npm run test:host` | 在扩展开发宿主中验证行内补全、独立模型请求、差异预览、接受、取消和撤销。 |
 | `npm run test:vsix` | 重新打包，在隔离的 VS Code 配置中安装 VSIX 并验证相同流程。 |
 
-宿主测试使用临时工作区和本机模拟服务。若未找到桌面版 VS Code，可通过环境变量 `EDITLUME_CODE` 指定可执行文件。
+宿主测试使用临时工作区和本机模拟服务。测试行内建议时请让测试窗口保持前台焦点，切换窗口可能使输入或补全等待超时。若未找到桌面版 VS Code，可通过环境变量 `EDITLUME_CODE` 指定可执行文件。

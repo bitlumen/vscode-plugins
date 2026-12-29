@@ -102,5 +102,9 @@ test('提交图渲染一万条记录，处理筛选、键盘定位、父提交�
   assert.equal((await last()).type, 'graph');
   await page.locator('.scroll').evaluate(el => el.scrollTop = el.scrollHeight);
   await page.waitForFunction(() => window.requests.at(-1)?.type === 'more');
+  await page.getByRole('listbox', { name: '提交列表' }).press('Enter');
+  assert.equal((await last()).type, 'select');
+  await page.getByRole('button', { name: '加载更多提交' }).press('Enter');
+  assert.equal((await last()).type, 'more');
   assert.deepEqual(errors, []);
 });

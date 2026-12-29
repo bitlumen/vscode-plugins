@@ -103,6 +103,12 @@ export function editPrompt(language: string, history: Edit[], candidates: Candid
   };
 }
 
+// Both editor features receive untrusted source text. Keep tabs and line breaks,
+// but reject control sequences, directional overrides and unpaired surrogates.
+export function isSafeEditText(text: string): boolean {
+  return !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Bidi_Control}\p{Cs}]|\r(?!\n)/u.test(text);
+}
+
 // null is an explicit abstention. undefined means invalid model output.
 export function parseEdit(reply: string, candidates: Candidate[]): Edit | null | undefined {
   let parsed;
@@ -123,8 +129,7 @@ export function parseEdit(reply: string, candidates: Candidate[]): Edit | null |
   const oldText: string = edit.oldText.replace(/\r?\n/g, eol);
   const newText: string = edit.newText.replace(/\r?\n/g, eol);
   const offset = candidate.text.indexOf(oldText);
-  const unsafe = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069\ud800-\udfff]|\r(?!\n)/u;
   if (offset < 0 || offset !== candidate.text.lastIndexOf(oldText) || oldText.trim() === newText.trim() ||
-      unsafe.test(oldText) || unsafe.test(newText)) return;
+      !isSafeEditText(oldText) || !isSafeEditText(newText)) return;
   return { start: candidate.start + offset, oldText, newText };
 }

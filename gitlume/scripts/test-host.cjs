@@ -70,7 +70,7 @@ try {
     const candidates = [base, path.resolve(base,'../Resources'), ...fs.readdirSync(base).map(child=>path.join(base,child))];
     const cli = candidates.flatMap(dir => ['resources/app/out/cli.js','app/out/cli.js'].map(script=>path.join(dir,script))).find(f=>fs.existsSync(f));
     if (!cli) throw new Error('Cannot locate the VS Code CLI.');
-    const vsix = path.resolve(pkg.name + '-' + pkg.version + '.vsix');
+    const vsix = process.argv[3] ?? path.resolve(pkg.name + '-' + pkg.version + '.vsix');
     exe([cli, ...common, '--install-extension', vsix], true);
     development = path.join(folder, 'runner');
     fs.mkdirSync(development);

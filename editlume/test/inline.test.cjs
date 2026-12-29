@@ -45,6 +45,14 @@ test('keeps prose, malformed fences, empty and binary output out of the editor',
   }
 });
 
+test('inline text rejects hidden controls and malformed Unicode but keeps ordinary Unicode and tabs', () => {
+  const ctx = at('const x = ');
+  for (const output of ['1;\u202e', '\u2067x', 'x\u0007', 'x\ud800', 'x\u009b', '\u200f42']) {
+    assert.equal(cleanCompletion(output, ctx, 8), '');
+  }
+  assert.equal(cleanCompletion('"你好🙂";\n\treturn x;', ctx, 8), '"你好🙂";\n\treturn x;');
+});
+
 test('cache matches exact cursors and typed prefixes, including a sliding window', () => {
   const cache = new CompletionCache();
   const ctx = at('let a = ', ';');

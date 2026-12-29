@@ -10,6 +10,7 @@ export interface PushPlan {
   remote: string;
   branch: string;
   setUpstream: boolean;
+  followTags: boolean;
   ahead?: number;
   behind?: number;
   tip: string;
@@ -39,9 +40,10 @@ export async function preparePush(git: Git, chosen?: Target): Promise<PushPlan> 
     throw new UserError('远端或目标分支无效。');
   }
   await git.text(['check-ref-format', 'refs/heads/' + branch]);
-  const [urls, mirror] = await Promise.all([
+  const [urls, mirror, followTags] = await Promise.all([
     git.text(['remote', 'get-url', '--push', '--all', remote]),
     git.text(['config', '--bool', '--get', 'remote.' + remote + '.mirror'], { allow:[1] }),
+    git.text(['config', '--bool', '--get', 'push.followTags'], { allow: [1] }),
   ]);
   if (!urls || urls.includes('\n') || mirror === 'true') throw new UserError('仅支持有一个推送地址的普通远端。');
   const expected = upstreamTarget?.remote === remote && upstreamTarget.branch === branch;
@@ -55,6 +57,7 @@ export async function preparePush(git: Git, chosen?: Target): Promise<PushPlan> 
   }
   return {
     root: git.root, local, head, remote, branch, tip, ahead, behind, setUpstream: !expected,
+    followTags: followTags === 'true',
     refspec: `refs/heads/${local}:refs/heads/${branch}`,
     destination: createHash('sha256').update(urls).digest('hex'),
   };
@@ -62,6 +65,6 @@ export async function preparePush(git: Git, chosen?: Target): Promise<PushPlan> 
 
 export function verifyPush(before: PushPlan, now: PushPlan): void {
   if (JSON.stringify(before) !== JSON.stringify(now)) {
-    throw new UserError('等待确认期间推送目标或本地提交发生变化，请重新核对后推送。');
+    throw new UserError('等待确认期间推送目标、范围或本地提交发生变化，请重新核对后推送。');
   }
 }

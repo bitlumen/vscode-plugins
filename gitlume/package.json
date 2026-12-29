@@ -3,7 +3,7 @@
   "displayName": "GitLume",
   "publisher": "bitlumen",
   "description": "查看 Git 提交图、文件与目录历史，追溯代码归属，使用自定义 AI 模型编写提交信息。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "engines": {
     "vscode": "^1.95.0"
@@ -374,9 +374,10 @@
           "type": "array",
           "scope": "machine",
           "default": [],
-          "description": "额外排除的仓库相对路径，支持 glob 通配符。例如 **/private/**。",
+          "description": "额外排除的仓库相对路径，使用正斜杠和 glob 通配符，如 **/private/**。规则无效时停止发送。",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           }
         },
         "gitlume.ai.timeoutSeconds": {
@@ -417,13 +418,13 @@
   "scripts": {
     "compile": "tsc -p . && vue-tsc -p webview --noEmit && node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
-    "test": "npm run compile && node --test test/*.test.cjs",
+    "test": "npm run compile && node --test test/*.test.cjs ../scripts/verify-vsix.test.cjs",
     "test:ui": "npm run compile && node --test test/ui.cjs",
     "test:large": "npm run compile && node --test test/large.cjs",
     "vscode:prepublish": "npm run compile",
     "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links",
     "test:host": "npm run compile && node scripts/test-host.cjs",
-    "test:vsix": "npm run package && node scripts/test-host.cjs --installed"
+    "test:vsix": "node ../scripts/verify-vsix.cjs"
   },
   "devDependencies": {
     "@types/node": "20.19.43",
@@ -434,6 +435,7 @@
     "esbuild": "0.28.2",
     "picomatch": "4.0.7",
     "playwright-core": "1.66.1",
+    "semver": "7.8.6",
     "typescript": "5.9.3",
     "vite": "8.4.6",
     "vue": "3.5.48",

@@ -90,6 +90,29 @@ test('只发送审核后的暂存差异，排除未暂存内容、环境变量�
   await assert.rejects(reviewDiff(git,state,prefs,true),/至少两项/);
 });
 
+test('自定义排除规则无效时停止处理，不将配置错误当作允许发送', async () => {
+  const state = { head: '', changes: [{ status: 'A', after: { path: 'demo.txt' } }] };
+  const git = { text: async () => 'diff --git a/demo.txt b/demo.txt\n+test' };
+  for (const excludes of [['**/[broken'], ['**/a/**', 42], ['  '], 'private/**']) {
+    await assert.rejects(reviewDiff(git, state, { ...prefs, excludes }, false),
+      error => error instanceof UserError && /排除规则/.test(error.message));
+  }
+  await assert.rejects(reviewDiff(git, state, { ...prefs, maxChars: NaN }, false), /输入上限/);
+});
+
+test('模型请求排除凭据目录、容器登录配置和自定义的仓库根路径', async t => {
+  const { git, run, write } = fixture(t);
+  const files = ['.ssh/config', 'home/.aws/config', '.docker/config.json', '.kube/config',
+    'prod.env', 'private/data.txt', 'src/service-account-dev.json'];
+  for (const file of files) write(file, 'private-content');
+  write('src/visible.ts', 'public-content');
+  run('add', '-f', '.');
+  const reviewed = await reviewDiff(git, await staged(git), { ...prefs, excludes: ['/private/**'] }, false);
+  assert.equal(reviewed.skipped.length, files.length);
+  assert.match(reviewed.diff, /public-content/);
+  assert.doesNotMatch(reviewed.diff, /private-content/);
+});
+
 test('文件替换成同名目录时不通过父路径带出被排除的子文件',async t=>{
   const {git,run,write,commit}=fixture(t);
   write('settings','base'); commit('initial');
@@ -120,6 +143,32 @@ test('改名前后的敏感路径都过滤，截断前检查整份差异，全�
   assert.ok(review.diff.length<=prefs.maxChars);
   assert.match(review.diff,/截断/);
   assert.doesNotMatch(review.diff,/secret value/);
+});
+
+test('模型明确标记为未完成、拒绝或工具调用的结果不能用作提交说明', async t => {
+  const content = 'private partial output';
+  const replies = [
+    { choices: [{ finish_reason: 'length', message: { content } }] },
+    { choices: [{ finish_reason: 'content_filter', message: { content } }] },
+    { choices: [{ message: { content, refusal: 'declined' } }] },
+    { choices: [{ message: { content, tool_calls: [{ id: 'tool' }] } }] },
+    { choices: [{ message: { content, function_call: { name: 'tool' } } }] },
+    { error: { message: content }, choices: [{ message: { content } }] },
+  ];
+  let next = 0;
+  const url = await server(t, (_, res) => {
+    if (next === replies.length) {
+      return res.end(Buffer.concat([Buffer.from('{"choices":[{"message":{"content":"'), Buffer.from([0xff]),
+        Buffer.from('"}}]}')]));
+    }
+    res.end(JSON.stringify(replies[next++]));
+  });
+  const payload = buildPayload(model, prefs, 'main', 'example', 'auto');
+  for (const _ of replies) {
+    await assert.rejects(complete(url, undefined, payload, 3000, new AbortController().signal),
+      error => error instanceof UserError && !error.message.includes(content));
+  }
+  await assert.rejects(complete(url, undefined, payload, 3000, new AbortController().signal), /UTF-8/);
 });
 
 test('服务重定向、空消息、错误响应、超时和用户取消不回填也不泄露错误正文',async t=>{

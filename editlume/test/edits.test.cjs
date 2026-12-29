@@ -69,6 +69,7 @@ test('reject invalid, ambiguous, excessive, unanchored and no-op edits', () => {
     answer('bar', 'other', 'c2'), answer('foo', 'x'), answer('aa', 'b'), answer('miss', 'x'),
     answer('bar', ' bar '), answer(' ', 'text'), answer('bar', 1), answer('bar', 'x'.repeat(1601)),
     answer('bar', 'u\x00'), answer('bar', 'x\u202e'), answer('bar', '\ud800'),
+    answer('bar', 'x\u009b'), answer('bar', '\u200f42'),
     JSON.stringify({ edit: { candidateId: 'c1', oldText: 'bar', newText: 'x', range: [1, 2] } }),
   ]) assert.equal(parseEdit(reply, candidates), undefined, reply);
 });

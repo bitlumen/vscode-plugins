@@ -116,7 +116,8 @@ class HistoryPanel implements vscode.Disposable {
     if (!this.lifetime.signal.aborted) void this.panel.webview.postMessage(message);
   }
 
-  private async load(kind: 'reset' | 'more' | 'locate' | 'filter', ref?: string, target?: string): Promise<void> {
+  private async load(kind: 'reset' | 'more' | 'locate' | 'filter', ref?: string,
+    target?: string | { prefix: string }): Promise<void> {
     if (kind === 'more' && (this.query || !this.timeline?.more)) return;
     this.query?.abort();
     const task = this.query = new AbortController();
@@ -124,6 +125,14 @@ class HistoryPanel implements vscode.Disposable {
     const size = Math.max(3, Math.min(500, Math.trunc(vscode.workspace.getConfiguration('gitlume').get('pageSize', 150))));
     this.post({ type: 'busy', loading: true, locating: !!target });
     try {
+      // Resolving a typed prefix belongs to the same cancellable query as the history walk.
+      if (typeof target === 'object') {
+        target = await this.ctx.git.text(['rev-parse', '--verify', '--quiet', target.prefix + '^{commit}'],
+          { signal, allow: [1] });
+        checkAbort(signal);
+        if (!target) throw new UserError('提交 ID 不存在或不唯一。');
+        if (this.stale) kind = 'reset';
+      }
       let list = this.timeline;
       if (!list || kind === 'reset' || kind === 'filter') {
         list = await Timeline.create(this.ctx.git, this.scope, ref ?? list?.ref ?? '', this.highlight, signal,
@@ -152,6 +161,7 @@ class HistoryPanel implements vscode.Disposable {
       if (target) await list.locate(target, size, signal, postPage);
       else postPage(await list.page(size, signal));
       if (target) {
+        checkAbort(signal);
         if (list.rows.has(target)) this.post({ type: 'focus', id: target });
         else this.post({ type: 'notice', message: '当前范围内没有该提交。', target: list.ref ? target : undefined });
       }
@@ -199,10 +209,7 @@ class HistoryPanel implements vscode.Disposable {
     }
     if (!('id' in msg) || typeof msg.id !== 'string') return;
     if (msg.type === 'locate' && /^[a-f0-9]{7,64}$/i.test(msg.id)) {
-      const id = await this.ctx.git.text(['rev-parse', '--verify', '--quiet', msg.id + '^{commit}'],
-        { signal: this.lifetime.signal, allow: [1] });
-      if (!id) throw new UserError('提交 ID 不存在或不唯一。');
-      return this.load(msg.all || this.stale ? 'reset' : 'locate', msg.all ? '' : undefined, id);
+      return this.load(msg.all ? 'reset' : 'locate', msg.all ? '' : undefined, { prefix: msg.id });
     }
     const item = list.rows.get(msg.id);
     if (!item) return;

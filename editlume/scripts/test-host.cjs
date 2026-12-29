@@ -72,7 +72,7 @@ try {
   }));
   let development = root;
   if (installed) {
-    const vsix = path.join(root, `${pkg.name}-${pkg.version}.vsix`);
+    const vsix = process.argv[3] ?? path.join(root, `${pkg.name}-${pkg.version}.vsix`);
     run([findCli(code), ...common, '--install-extension', vsix], true);
     // Extension tests require a development path. Keep it distinct from the installed code.
     development = path.join(folder, 'runner');

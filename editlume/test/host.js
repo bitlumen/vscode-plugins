@@ -20,6 +20,12 @@ async function waitFor(check, label) {
   throw new Error('Timeout waiting for ' + label);
 }
 
+async function setAuto(role, value) {
+  const key = role + '.auto';
+  await vscode.workspace.getConfiguration('editlume').update(key, value, vscode.ConfigurationTarget.Global);
+  await waitFor(() => vscode.workspace.getConfiguration('editlume').get(key) === value, key + ' settings change');
+}
+
 function mockService(calls) {
   return http.createServer(async (req, res) => {
     let body = '';
@@ -46,7 +52,8 @@ async function testEditing(root, calls) {
   const end = doc.lineAt(2).range.end;
   const editor = await vscode.window.showTextDocument(doc, { preview: false, selection: new vscode.Range(end, end) });
   await command('workbench.action.focusActiveEditorGroup');
-  await waitFor(() => vscode.window.activeTextEditor === editor && editor.selection.active.isEqual(end),
+  await waitFor(() => vscode.window.state.focused && vscode.window.activeTextEditor === editor &&
+    editor.selection.active.isEqual(end),
     'active sample editor and insertion point');
   // The editor can cancel the first inline invocation while it finishes opening.
   // Retry only before the loopback server sees a request, never after a response.
@@ -63,14 +70,17 @@ async function testEditing(root, calls) {
   }, 'native inline acceptance');
   report('Native inline suggestion accepted via Chat Completions SSE');
 
-  const settings = vscode.workspace.getConfiguration('editlume');
-  await settings.update('completion.auto', true, vscode.ConfigurationTarget.Global);
+  await setAuto('completion', true);
+  await command('workbench.action.focusActiveEditorGroup');
+  await waitFor(() => vscode.window.state.focused && vscode.window.activeTextEditor === editor && editor.selection.isEmpty &&
+    editor.selection.active.isEqual(doc.lineAt(2).range.end), 'cursor after inline acceptance');
   const previous = calls.length;
   await vscode.commands.executeCommand('type', { text: ' // ' });
-  await waitFor(() => calls.length > previous, 'automatic completion on typing');
-  assert.equal(calls.at(-1).url, '/v1/chat/completions');
+  await waitFor(() => doc.lineAt(2).text === 'const total = 42; // ', 'typed text in sample editor');
+  await waitFor(() => calls.slice(previous).some(call => call.url === '/v1/chat/completions' &&
+    JSON.parse(call.body.messages[1].content).prefix.endsWith('42; // ')), 'automatic completion on typing');
   await command('editor.action.inlineSuggest.hide');
-  await settings.update('completion.auto', false, vscode.ConfigurationTarget.Global);
+  await setAuto('completion', false);
   report('Typing automatically requested an inline suggestion');
 
   assert.ok(await editor.edit(builder => builder.replace(new vscode.Range(0, 6, 0, 11), 'amount')));
@@ -114,7 +124,7 @@ async function testEditing(root, calls) {
   report('Stale edit rejected, confirmed edit applied, single undo restored the source');
 
   assert.ok(await editor.edit(builder => builder.replace(new vscode.Range(0, 6, 0, 12), 'count')));
-  await settings.update('nextEdit.auto', true, vscode.ConfigurationTarget.Global);
+  await setAuto('nextEdit', true);
   const manualCount = calls.length;
   assert.ok(await editor.edit(builder => builder.replace(new vscode.Range(0, 6, 0, 11), 'am')));
   assert.ok(await editor.edit(builder => builder.insert(new vscode.Position(0, 8), 'ount')));
@@ -145,6 +155,7 @@ exports.run = async function () {
     assert.ok(extension, 'EditLume must be installed or under development');
     if (process.env.EDITLUME_INSTALLED === '1') {
       assert.equal(path.basename(path.dirname(extension.extensionPath)), 'extensions');
+      assert.equal(extension.packageJSON.version, require('../package.json').version);
       report('Loaded installed VSIX');
     }
     await extension.activate();

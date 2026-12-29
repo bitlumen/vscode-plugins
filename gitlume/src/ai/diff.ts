@@ -10,7 +10,13 @@ export type Reviewed = {
   skipped: { file: string; reason: string }[];
 };
 
-const privateName = /(^|\/)(?:\.env[^/]*|\.npmrc|\.netrc|\.pypirc|\.git-credentials|\.gitconfig|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|credentials(?:\..*)?|secrets?(?:\..*)?|[^/]*\.(?:pem|key|pfx|p12|jks|keystore|der|kdbx|gpg|asc))$/i;
+const privatePaths = [
+  '**/.env*', '**/*.env', '**/.{npmrc,netrc,pypirc,git-credentials,gitconfig}',
+  '**/.{aws,ssh,gnupg,azure,kube}/**', '**/.config/gcloud/**', '**/.docker/config.json',
+  '**/id_{rsa,dsa,ecdsa,ed25519}*', '**/*.{pem,key,ppk,pfx,p12,jks,keystore,der,kdbx,gpg,asc}',
+  '**/{credentials,secret,secrets,service-account,service_account,client_secret}{,.*,-*,_*}',
+  '**/*.secret.*', '**/secrets/**', '**/*service-account*.json', '**/*-firebase-adminsdk-*.json',
+];
 const generated = /(^|\/)(?:node_modules|dist|out|build|coverage|vendor|\.next|\.cache|\.venv)(\/|$)|(^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|composer\.lock|poetry\.lock|uv\.lock|[^/]+\.(?:min\.js|min\.css|map|vsix))$/i;
 
 export function suspectedSecret(text: string): boolean {
@@ -19,11 +25,14 @@ export function suspectedSecret(text: string): boolean {
 }
 
 function excludePatterns(patterns: string[]) {
+  const invalid = new UserError('自定义排除规则无效，已停止发送。请检查 gitlume.ai.exclude。');
+  if (!Array.isArray(patterns) || patterns.some(p => typeof p !== 'string' || !p.trim())) throw invalid;
+  const relative = patterns.map(p => p.replace(/^(\.\/|\/+)/, ''));
   try {
-    return picomatch(patterns.filter(p => typeof p === 'string' && p.length > 0), {
-      dot: true, nocase: true, nonegate: true, noext: true,
+    return picomatch([...privatePaths, ...relative], {
+      dot: true, nocase: true, nonegate: true, noext: true, strictBrackets: true,
     });
-  } catch { throw new UserError('自定义排除规则无效，请检查 GitLume 设置。'); }
+  } catch { throw invalid; }
 }
 
 export async function reviewDiff(git: Git, state: IndexState, prefs: Pick<Preferences, 'excludes' | 'maxChars'>,
@@ -31,6 +40,9 @@ export async function reviewDiff(git: Git, state: IndexState, prefs: Pick<Prefer
   const exclude = excludePatterns(prefs.excludes);
   const data: Reviewed = { diff: '', included: [], skipped: [] };
   const limit = prefs.maxChars;
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
+    throw new UserError('输入上限无效，已停止发送。请检查 gitlume.ai.maxInputChars。');
+  }
   const pathsById = state.changes.map(change =>
     Array.from(new Set([change.before?.path, change.after?.path].filter((p): p is string => !!p))));
   const overlapping = new Set(nestedPaths(pathsById.flat()).flat());
@@ -43,7 +55,7 @@ export async function reviewDiff(git: Git, state: IndexState, prefs: Pick<Prefer
       skip('文件与同名目录互换，路径范围重叠');
       continue;
     }
-    if (paths.some(p => privateName.test(p) || generated.test(p) || exclude(p))) {
+    if (paths.some(p => generated.test(p) || exclude(p))) {
       skip('命中排除规则');
       continue;
     }

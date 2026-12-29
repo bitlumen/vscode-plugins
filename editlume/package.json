@@ -2,7 +2,7 @@
   "name": "editlume",
   "displayName": "EditLume",
   "description": "通过自选模型提供行内代码补全和同文件下一处编辑建议。两项功能可分别指定 API 地址、协议和模型。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "bitlumen",
   "private": true,
   "engines": { "vscode": "^1.95.0" },
@@ -343,9 +343,9 @@
   "scripts": {
     "compile": "tsc -p . && node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
-    "test": "npm run compile && node --test test/*.test.cjs",
+    "test": "npm run compile && node --test test/*.test.cjs ../scripts/verify-vsix.test.cjs",
     "test:host": "npm run compile && node scripts/test-host.cjs",
-    "test:vsix": "npm run package && node scripts/test-host.cjs --installed",
+    "test:vsix": "node ../scripts/verify-vsix.cjs",
     "vscode:prepublish": "npm run compile",
     "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
   },
@@ -356,6 +356,7 @@
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
     "picomatch": "4.0.7",
+    "semver": "7.8.6",
     "typescript": "5.9.3"
   },
   "files": ["dist/extension.js", "dist/THIRD_PARTY_NOTICES.txt"]

@@ -31,8 +31,60 @@ async function askKey(endpoint: string, optional: boolean): Promise<string | und
   });
 }
 
-async function saveKey(secrets: vscode.SecretStorage, role: Role, endpoint: string, key: string): Promise<void> {
-  await secrets.store(secretId(role), JSON.stringify({ endpoint, key: key.trim() }));
+function credential(endpoint: string, key: string): string {
+  return JSON.stringify({ endpoint, key: key.trim() });
+}
+
+async function saveConnections(secrets: vscode.SecretStorage, models: Map<Role, string>,
+  options: { baseUrl: string; exactUrl: boolean; protocol: Protocol }, endpoint: string, key: string): Promise<void> {
+  // Settings and SecretStorage have separate writes. Keep all selected roles disabled until both are ready.
+  type Restore = () => Promise<boolean>;
+  const rollback: Restore[] = [];
+  const restoreEnabled: Restore[] = [];
+  const target = vscode.ConfigurationTarget.Global;
+  const update = async (name: string, value: string | boolean, undo = rollback) => {
+    const current = () => settings().inspect(name)?.globalValue;
+    const before = current();
+    if (before === value) return;
+    await settings().update(name, value, target);
+    undo.push(async () => {
+      // Another settings editor may have changed this value while the wizard was saving.
+      if (current() !== value) return false;
+      await settings().update(name, before, target);
+      return true;
+    });
+  };
+  try {
+    for (const role of models.keys()) await update(role + '.enabled', false, restoreEnabled);
+    for (const [role, model] of models) {
+      for (const [name, value] of Object.entries({ ...options, model })) await update(role + '.' + name, value);
+      if (!key.trim()) continue;
+      const id = secretId(role);
+      const before = await secrets.get(id);
+      const saved = credential(endpoint, key);
+      if (before === saved) continue;
+      await secrets.store(id, saved);
+      rollback.push(async () => {
+        if (await secrets.get(id) !== saved) return false;
+        if (before === undefined) await secrets.delete(id);
+        else await secrets.store(id, before);
+        return true;
+      });
+    }
+    for (const role of models.keys()) await update(role + '.enabled', true);
+  } catch {
+    let restored = true;
+    for (const undo of rollback.reverse()) {
+      if (!await undo().catch(() => false)) restored = false;
+    }
+    // Do not reactivate an incomplete connection if a rollback failed.
+    if (restored) {
+      for (const undo of restoreEnabled) if (!await undo().catch(() => false)) restored = false;
+    }
+    throw new ConfigError(restored
+      ? '保存失败，已恢复原配置。请检查用户设置和密钥存储。'
+      : '保存失败，部分设置无法恢复。请核对服务地址、密钥和启用状态。');
+  }
 }
 
 function configuredEndpoint(role: Role): string {
@@ -96,18 +148,7 @@ async function configure(secrets: vscode.SecretStorage): Promise<void> {
   const key = await askKey(endpoint, isLoopback(new URL(endpoint)) || previous.every(Boolean));
   if (key === undefined) return;
 
-  // Disable each role temporarily to avoid sending a request with partially updated settings.
-  for (const role of chosen) {
-    const update = (name: string, value: unknown) =>
-      settings().update(role + '.' + name, value, vscode.ConfigurationTarget.Global);
-    await update('enabled', false);
-    await update('baseUrl', url.trim());
-    await update('exactUrl', exactUrl);
-    await update('protocol', protocol);
-    await update('model', models.get(role));
-    if (key.trim()) await saveKey(secrets, role, endpoint, key);
-    await update('enabled', true);
-  }
+  await saveConnections(secrets, models, { baseUrl: url.trim(), exactUrl, protocol }, endpoint, key);
   void window.showInformationMessage('EditLume · 已配置' + chosen.map(r => labels[r]).join('和') + '。');
 }
 
@@ -125,7 +166,7 @@ async function changeKey(secrets: vscode.SecretStorage, remove: boolean): Promis
     if (endpoints[0] !== endpoints.at(-1)) throw new ConfigError('两个端点不同，请分别设置 API Key。');
     const key = await askKey(endpoints[0], false);
     if (!key) return;
-    for (const role of chosen) await saveKey(secrets, role, endpoints[0], key);
+    for (const role of chosen) await secrets.store(secretId(role), credential(endpoints[0], key));
   }
   void window.showInformationMessage(remove ? 'EditLume · 已清除密钥。' : 'EditLume · 已保存密钥。');
 }

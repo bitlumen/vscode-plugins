@@ -71,8 +71,10 @@ async function responseText(response: Response): Promise<string> {
     }
   } finally {
     await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  return Buffer.concat(chunks).toString('utf8');
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)); }
+  catch { throw new UserError('模型回复不是有效的 UTF-8 文本，已放弃写入。'); }
 }
 
 export async function complete(url: string, key: string | undefined, payload: Payload, timeout: number,
@@ -98,7 +100,14 @@ export async function complete(url: string, key: string | undefined, payload: Pa
     let data;
     try { data = JSON.parse(body); }
     catch { throw new UserError('模型服务没有返回有效的 JSON。'); }
-    const content = data?.choices?.[0]?.message?.content;
+    const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined;
+    const reply = choice?.message;
+    // Some compatible servers omit finish_reason. An explicit non-stop reason is not a complete draft.
+    if (data?.error || (choice?.finish_reason != null && choice.finish_reason !== 'stop') ||
+        reply?.refusal || reply?.function_call || reply?.tool_calls?.length) {
+      throw new UserError('模型未正常完成提交说明，已放弃写入。请检查模型和输出长度限制。');
+    }
+    const content = reply?.content;
     if (typeof content !== 'string' || !content.trim() || content.length > 32000 || content.includes('\0')) {
       throw new UserError('模型回复为空、过长或格式不符合 Chat Completions 接口。');
     }

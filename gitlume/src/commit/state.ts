@@ -22,11 +22,17 @@ export async function verifyIdle(git: Git, signal?: AbortSignal): Promise<void> 
 }
 
 export async function staged(git: Git, signal?: AbortSignal): Promise<IndexState> {
-  const [head, branch] = await Promise.all([git.head(signal), git.branch(signal), verifyIdle(git, signal)]);
+  const [state] = await Promise.all([readIndex(git, signal), verifyIdle(git, signal)]);
+  if (state.changes.some(change => change.status === 'U')) throw new UserError('请先解决合并冲突。');
+  return state;
+}
+
+/** Staging a conflict resolution needs a snapshot even while a merge is in progress. */
+export async function readIndex(git: Git, signal?: AbortSignal): Promise<IndexState> {
+  const [head, branch] = await Promise.all([git.head(signal), git.branch(signal)]);
   const raw = await git.raw(['diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-ext-diff',
     '--no-textconv', '--ignore-submodules=none', '-M', ...(head ? [checkOid(head)] : []), '--'], { signal });
   const changes = parseChanges(raw.toString('utf8'));
-  if (changes.some(change => change.status === 'U')) throw new UserError('请先解决合并冲突。');
   return {
     root: git.root, head, branch, changes,
     fingerprint: createHash('sha256').update(raw).digest('hex'),

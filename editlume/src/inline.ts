@@ -1,4 +1,5 @@
 import type { Prompt } from './contracts';
+import { isSafeEditText } from './edits';
 
 export interface CodeContext {
   language: string;
@@ -43,7 +44,7 @@ export function cleanCompletion(raw: string, context: CodeContext, maxLines: num
   let text = raw.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
   const fenced = /^\s*```[^\n]*\n([\s\S]*?)\n[ \t]*```$/.exec(text);
   if (fenced) text = fenced[1];
-  if (/^[ \t]*```/m.test(text) || /\x00/.test(text)) return '';
+  if (/^[ \t]*```/m.test(text) || !isSafeEditText(text)) return '';
   if (/^\s*(?:here(?:'s| is| are)\b|sure[,!:]|of course[,!:]|(?:explanation|code|output):|以下是|下面是|当然[，！]|解释[：:])/i.test(text)) return '';
 
   const line = context.prefix.slice(context.prefix.lastIndexOf('\n') + 1);

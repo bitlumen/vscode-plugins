@@ -4,10 +4,10 @@ GitLume 在 VS Code 中展示提交图、文件和目录历史、逐行代码归
 
 ## 安装
 
-需要 VS Code 桌面版 1.95 或更高版本、本机 Git 和已启用的内置 Git 扩展。在「扩展」视图的「…」菜单选择「从 VSIX 安装」，打开 `gitlume-0.1.0.vsix`。也可以在安装包所在目录执行以下命令。
+需要 VS Code 桌面版 1.95 或更高版本、本机 Git 和已启用的内置 Git 扩展。在「扩展」视图的「…」菜单选择「从 VSIX 安装」，打开 `gitlume-0.1.1.vsix`。也可以在安装包所在目录执行以下命令。
 
 ```sh
-code --install-extension gitlume-0.1.0.vsix
+code --install-extension gitlume-0.1.1.vsix
 ```
 
 打开受信任的本地 Git 仓库，在命令面板搜索 `GitLume`。多仓库工作区可从对应仓库的源代码管理菜单发起操作，或在命令面板选择仓库。
@@ -37,7 +37,9 @@ code --install-extension gitlume-0.1.0.vsix
 
 在源代码管理中点「+」暂存文件，或者在原生差异编辑器中暂存部分代码。打开仓库的「… → GitLume」菜单，可以批量暂存、取消暂存、提交或推送。
 
-GitLume 的提交命令只提交暂存区。选择「提交并推送」后，先创建本地提交，再单独确认远端、目标分支和预计待推数量。推送会包含此前未推送的提交，数量根据本地跟踪引用估算。推送失败会保留本地提交，请使用「推送」单独重试。
+选择文件期间如果分支、HEAD 或暂存内容发生变化，GitLume 会中止该次暂存或取消暂存，请重新选择文件。
+
+GitLume 的提交命令只提交暂存区。选择「提交并推送」后，先创建本地提交，再单独确认远端、目标分支和预计待推数量。推送会包含此前未推送的提交，数量根据本地跟踪引用估算。若启用了 Git 的 `push.followTags`，确认框还会提示可能附带推送远端缺少的附注标签。推送失败会保留本地提交，请使用「推送」单独重试。
 
 ## 使用 AI 生成提交说明
 
@@ -50,15 +52,17 @@ GitLume 的提交命令只提交暂存区。选择「提交并推送」后，先
 
 模型配置从个人设置读取。API Key 使用 VS Code 的密钥存储，按配置名和服务地址隔离。外部地址要求 HTTPS，仅回环地址允许 HTTP。GitLume 不会自动跟随模型请求的重定向。
 
-默认排除环境文件、常见密钥文件、依赖锁文件、构建产物、二进制和疑似含凭据的差异。文件和同名目录互换时，也会跳过范围重叠的路径。过滤可能遗漏敏感信息，发送前请检查预览。**排除规则只影响模型输入，普通提交和自动提交仍包含全部暂存项。**
+默认排除环境文件、常见密钥文件、`.ssh`、`.aws`、`.kube` 等凭据目录、`.docker/config.json`、依赖锁文件、构建产物、二进制和疑似含凭据的差异。文件和同名目录互换时，也会跳过范围重叠的路径。过滤可能遗漏敏感信息，发送前请检查预览。**排除规则只影响模型输入，普通提交和自动提交仍包含全部暂存项。**
 
 | 个人设置 | 用途 |
 | --- | --- |
 | `gitlume.ai.localOnly` | 仅连接本机回环地址。 |
 | `gitlume.ai.language`、`gitlume.ai.prompt`、`gitlume.ai.template` | 设置语言、生成指令和团队模板。默认使用简体中文及 Conventional Commits。 |
 | `gitlume.ai.includeTicket` | 从分支名提取类似 `APP-123` 的需求编号。 |
-| `gitlume.ai.exclude` | 追加仓库相对路径的 glob 排除规则，例如 `**/private/**`。 |
+| `gitlume.ai.exclude` | 追加仓库相对路径的 glob 规则，使用正斜杠。`/private/**` 匹配仓库根目录下的 `private`，`**/private/**` 匹配任意层级。规则解析失败时停止发送。 |
 | `gitlume.ai.maxInputChars`、`gitlume.ai.timeoutSeconds` | 控制差异字符上限和请求超时，默认 24,000 字符、60 秒。 |
+
+如果模型明确返回截断、拒绝或工具调用，GitLume 会保留原有草稿并停止自动提交。请检查模型设置和输出长度限制。
 
 ### 可选提交模式
 
@@ -75,13 +79,16 @@ GitLume 的提交命令只提交暂存区。选择「提交并推送」后，先
 ```sh
 npm ci
 npm test
-npm run package
+npm run test:vsix
 ```
 
-生成的 `gitlume-<版本号>.vsix` 位于当前目录。用 VS Code 打开此目录后按 F5 可调试扩展。
+验证通过后，当前目录只保留最新的 `gitlume-<版本号>.vsix`，自动清理 `out/`、`dist/` 和当前目录的 `*.tsbuildinfo`。验证失败时保留原包和构建现场。单独执行 `npm run package` 只打包，不验证或清理。
+
+用 VS Code 打开此目录后按 F5 可调试扩展。
 
 | 验证命令 | 用途 |
 | --- | --- |
+| `npm run test:host` | 在隔离的 VS Code 扩展开发宿主中验证多仓库操作、历史、归属和 AI 预览。 |
 | `npm run test:vsix` | 重新打包并使用独立的临时配置安装到 VS Code，验证多仓库、历史、归属和 AI 预览。可用 `GITLUME_CODE` 指定桌面版可执行文件。 |
 | `npm run test:ui` | 在无头浏览器中检查提交图和历史页。在 Windows 上默认使用 Edge，其他平台使用 Chrome，可用 `GITLUME_BROWSER` 指定可执行文件。 |
 | `npm run test:large` | 在临时仓库中检查大批量提交定位和大文件归属。 |

@@ -24,6 +24,7 @@ exports.run = async function() {
     assert.ok(extension);
     if (process.env.GITLUME_INSTALLED_TEST) {
       assert.ok(path.dirname(extension.extensionPath).endsWith('extensions'));
+      assert.equal(extension.packageJSON.version, require('../package.json').version);
       report('Loaded packaged extension');
     }
     await extension.activate();
