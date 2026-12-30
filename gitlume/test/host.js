@@ -20,8 +20,9 @@ exports.run = async function() {
   try {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const secondRoot = vscode.workspace.workspaceFolders[1].uri;
-    const extension = vscode.extensions.getExtension('bitlumen.gitlume');
+    const extension = vscode.extensions.getExtension('bitlumen.gitlume-scm');
     assert.ok(extension);
+    assert.equal(extension.packageJSON.displayName, 'GitLume SCM');
     if (process.env.GITLUME_INSTALLED_TEST) {
       assert.ok(path.dirname(extension.extensionPath).endsWith('extensions'));
       assert.equal(extension.packageJSON.version, require('../package.json').version);

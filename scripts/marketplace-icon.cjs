@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { crc32, inflateSync } = require('node:zlib');
+const { marketplaceName } = require('./plugin-identity.cjs');
 
 const iconPath = 'images/icon.png';
 
@@ -42,10 +43,11 @@ function validatePng(data, source) {
 
 function readMarketplaceIcon(root) {
   const { name, icon, files } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  if (name !== path.basename(root) || icon !== iconPath || !Array.isArray(files) || !files.includes(iconPath)) {
-    throw new Error(`Check package.json name, icon and files for ${path.basename(root)} (expected ${iconPath})`);
+  const plugin = path.basename(root);
+  if (name !== marketplaceName(plugin) || icon !== iconPath || !Array.isArray(files) || !files.includes(iconPath)) {
+    throw new Error(`Check package.json name, icon and files for ${plugin} (expected ${iconPath})`);
   }
-  const source = path.resolve(root, '..', 'branding', 'marketplace', name, 'icon.png');
+  const source = path.resolve(root, '..', 'branding', 'marketplace', plugin, 'icon.png');
   if (!fs.lstatSync(source).isFile() || fs.realpathSync(source) !== source) {
     throw new Error(`Unsafe icon source: ${source}`);
   }

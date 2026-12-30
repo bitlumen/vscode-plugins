@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { createRequire } = require('node:module');
 const { buffer } = require('node:stream/consumers');
 const { crc32 } = require('node:zlib');
+const { marketplaceName } = require('./plugin-identity.cjs');
 
 // Each plugin installs its own build dependencies.
 const pluginRequire = createRequire(path.resolve('package.json'));
@@ -58,8 +59,13 @@ function buildOutputs(root) {
   return outputs;
 }
 
-async function obsoleteFiles(root, name, version, checkPackage) {
+async function obsoleteFiles(root, { publisher, name, version }, checkPackage) {
   const files = [];
+  // The original GitLume packages used the directory name. Try the longer
+  // current name first because both filenames start with "gitlume-".
+  const names = [name];
+  const plugin = path.basename(root);
+  if (publisher === 'bitlumen' && plugin !== name && marketplaceName(plugin) === name) names.push(plugin);
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const file = entry.name;
@@ -67,16 +73,18 @@ async function obsoleteFiles(root, name, version, checkPackage) {
       files.push(path.join(root, file));
       continue;
     }
-    if (!file.startsWith(name + '-') || !file.endsWith('.vsix')) continue;
-    const other = file.slice(name.length + 1, -'.vsix'.length);
+    if (!file.endsWith('.vsix')) continue;
+    const packageName = names.find(id => file.startsWith(id + '-'));
+    if (!packageName) continue;
+    const other = file.slice(packageName.length + 1, -'.vsix'.length);
     if (semver.valid(other) !== other) continue;
     const order = semver.compare(other, version);
     if (order > 0) {
       throw new Error(`Found a newer package (${file}). Verify the latest version before cleaning.`);
     }
-    if (order < 0) {
+    if (order < 0 || packageName !== name) {
       const candidate = path.join(root, file);
-      await checkPackage(candidate, other);
+      await checkPackage(candidate, packageName, other);
       files.push(candidate);
     }
   }
@@ -99,15 +107,15 @@ async function verifyVsix(directory, buildAndTest) {
   try {
     await buildAndTest(candidate);
     const checked = new Map();
-    const checkPackage = async (file, expectedVersion) => {
+    const checkPackage = async (file, expectedName, expectedVersion) => {
       const stat = fs.lstatSync(file, { bigint: true });
       if (!stat.isFile()) throw new Error(`Unsafe VSIX path: ${file}`);
-      await checkIdentity(file, publisher, name, expectedVersion);
+      await checkIdentity(file, publisher, expectedName, expectedVersion);
       checked.set(file, stat);
     };
-    await checkPackage(candidate, version);
-    const files = await obsoleteFiles(root, name, version, checkPackage);
-    if (fs.lstatSync(target, { throwIfNoEntry: false })) await checkPackage(target, version);
+    await checkPackage(candidate, name, version);
+    const files = await obsoleteFiles(root, { publisher, name, version }, checkPackage);
+    if (fs.lstatSync(target, { throwIfNoEntry: false })) await checkPackage(target, name, version);
     const current = readManifest();
     if (current.name !== name || current.version !== version || current.publisher !== publisher) {
       throw new Error('Extension identity or version changed during verification');

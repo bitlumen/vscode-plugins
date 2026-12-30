@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { compileFunction } = require('node:vm');
 const { secretId } = require('../out/ai/model');
+const { publisher, name } = require('../package.json');
 
 const profile = { name: 'work', baseUrl: 'https://one.example/v1', model: 'first' };
 const other = { ...profile, name: 'other-window' };
@@ -32,18 +33,28 @@ function fixture() {
     showInputBox: () => steps.shift(),
     showWarningMessage: (_, options, confirm) => confirm,
   };
-  const vscode = { window, workspace: { getConfiguration: () => config }, ConfigurationTarget: { Global: 1 } };
+  const commands = [];
+  const vscode = {
+    window, workspace: { getConfiguration: () => config }, ConfigurationTarget: { Global: 1 },
+    commands: { executeCommand: (...args) => commands.push(args) },
+  };
   const filename = require.resolve('../out/ai/settings');
   const local = createRequire(filename);
   const exports = {};
   compileFunction(readFileSync(filename, 'utf8'), ['exports', 'require'], { filename })(
     exports, name => name === 'vscode' ? vscode : local(name),
   );
-  const models = new exports.Models({ secrets, globalState });
+  const models = new exports.Models({ secrets, globalState, extension: { id: `${publisher}.${name}` } });
   const run = (...args) => { steps.push(...args); return models.manage(); };
   const edit = (url = profile.baseUrl) => run(1, 0, profile.name, url, 'second', 'mock-after');
-  return { run, edit, window, secrets, store, config, globalState };
+  return { run, edit, window, secrets, store, config, globalState, commands };
 }
+
+test('管理模型配置中的设置入口使用 GitLume 的扩展标识', async () => {
+  const { run, commands } = fixture();
+  await run(4);
+  assert.deepEqual(commands, [['workbench.action.openSettings', '@ext:bitlumen.gitlume-scm']]);
+});
 
 test('设置写入失败时，更新同端点模型和删除模型均保留原密钥', async () => {
   const { run, edit, config, store } = fixture();

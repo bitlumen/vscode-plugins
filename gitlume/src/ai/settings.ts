@@ -167,7 +167,7 @@ export class Models {
     if (!choose) return;
     if (choose.key === 'add') { await this.edit(); return; }
     if (choose.key === 'settings') {
-      await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:bitlumen.gitlume');
+      await vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${this.context.extension.id}`);
       return;
     }
     const list = profiles();

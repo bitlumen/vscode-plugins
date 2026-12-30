@@ -16,7 +16,7 @@ async function archive(metadata = manifest) {
   return Buffer.concat(await Array.fromAsync(zip.outputStream));
 }
 
-async function fixture(t) {
+function temporaryDirectory(t) {
   const tmp = fs.realpathSync(os.tmpdir());
   const root = fs.mkdtempSync(path.join(tmp, 'verify-vsix-'));
   t.after(() => {
@@ -24,6 +24,11 @@ async function fixture(t) {
     assert.equal(fs.realpathSync(root), root);
     fs.rmSync(root, { recursive: true, force: true });
   });
+  return root;
+}
+
+async function fixture(t) {
+  const root = temporaryDirectory(t);
   const file = name => path.join(root, name);
   fs.writeFileSync(file('package.json'), JSON.stringify(manifest));
   for (const dir of ['out', 'dist', 'node_modules']) fs.mkdirSync(file(dir));
@@ -38,6 +43,66 @@ async function fixture(t) {
   const verified = await archive({ ...manifest, description: 'verified' });
   return { root, file, previous, verified };
 }
+
+async function renamedPlugin(t, directory = 'gitlume', publisher = 'bitlumen') {
+  const root = path.join(temporaryDirectory(t), directory);
+  fs.mkdirSync(root);
+  const file = name => path.join(root, name);
+  const current = { publisher, name: 'gitlume-scm', version: '0.1.1' };
+  const legacy = { ...current, name: 'gitlume' };
+  fs.writeFileSync(file('package.json'), JSON.stringify(current));
+  fs.writeFileSync(file('gitlume-0.1.1.vsix'), await archive(legacy));
+  fs.mkdirSync(file('dist'));
+  fs.writeFileSync(file('dist/extension.js'), 'compiled');
+  const verified = await archive(current);
+  return { root, file, current, legacy, verified };
+}
+
+test('after the GitLume rename, prune only verified legacy and current packages up to this version', async t => {
+  const { root, file, current, legacy, verified } = await renamedPlugin(t);
+  for (const pkg of [current, legacy]) {
+    fs.writeFileSync(file(pkg.name + '-0.1.0.vsix'), await archive({ ...pkg, version: '0.1.0' }));
+  }
+  const keep = ['gitlume-other-0.1.0.vsix', 'gitlume-scm-extra-0.1.0.vsix', 'gitlume-backup.vsix'];
+  for (const name of keep) fs.writeFileSync(file(name), 'unrelated');
+  await verifyVsix(root, candidate => {
+    assert.ok(fs.existsSync(file('gitlume-0.1.1.vsix')));
+    fs.writeFileSync(candidate, verified);
+  });
+  assert.deepEqual(fs.readFileSync(file('gitlume-scm-0.1.1.vsix')), verified);
+  assert.deepEqual(fs.readdirSync(root).sort(), [...keep, 'package.json', 'gitlume-scm-0.1.1.vsix'].sort());
+});
+
+test('failed GitLume checks retain legacy packages and build output', async t => {
+  const { root, file, legacy, current, verified } = await renamedPlugin(t);
+  const previous = fs.readFileSync(file('gitlume-0.1.1.vsix'));
+  await assert.rejects(verifyVsix(root, () => { throw new Error('host failed'); }), /host failed/);
+  await assert.rejects(verifyVsix(root, candidate => fs.writeFileSync(candidate, previous)), /identity/);
+  for (const [version, bytes, error] of [
+    ['0.2.0', await archive({ ...legacy, version: '0.2.0' }), /newer package/],
+    ['0.1.0', await archive(legacy), /identity/],
+    ['0.1.0', await archive({ ...current, version: '0.1.0' }), /identity/],
+    ['0.1.0', await archive({ ...legacy, version: '0.1.0', publisher: 'foreign' }), /identity/],
+    ['0.1.0', Buffer.from('not a VSIX'), /identity/],
+  ]) {
+    const invalid = file('gitlume-' + version + '.vsix');
+    fs.writeFileSync(invalid, bytes);
+    await assert.rejects(verifyVsix(root, candidate => fs.writeFileSync(candidate, verified)), error);
+    assert.deepEqual(fs.readFileSync(invalid), bytes);
+    assert.deepEqual(fs.readFileSync(file('gitlume-0.1.1.vsix')), previous);
+    assert.ok(!fs.existsSync(file('gitlume-scm-0.1.1.vsix')));
+    assert.ok(fs.existsSync(file('dist/extension.js')));
+    fs.unlinkSync(invalid);
+  }
+});
+
+test('the old GitLume name is not an alias for other directories or publishers', async t => {
+  for (const [dir, publisher] of [['unrelated', 'bitlumen'], ['gitlume', 'other']]) {
+    const { root, file, verified } = await renamedPlugin(t, dir, publisher);
+    await verifyVsix(root, candidate => fs.writeFileSync(candidate, verified));
+    assert.ok(fs.existsSync(file('gitlume-0.1.1.vsix')));
+  }
+});
 
 test('replace the verified VSIX and clean only older versions and local build outputs', async t => {
   const { root, file, previous, verified } = await fixture(t);

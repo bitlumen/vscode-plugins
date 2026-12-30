@@ -28,7 +28,7 @@ function png(size, shade = 0) {
     chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-function fixture(t) {
+function fixture(t, plugin = manifest.name, name = plugin) {
   const tmp = fs.realpathSync(os.tmpdir());
   const repo = fs.mkdtempSync(path.join(tmp, 'marketplace-icon-'));
   t.after(() => {
@@ -36,15 +36,22 @@ function fixture(t) {
     assert.equal(path.dirname(repo), tmp);
     fs.rmSync(repo, { recursive: true, force: true });
   });
-  const root = path.join(repo, manifest.name);
-  const source = path.join(repo, 'branding', 'marketplace', manifest.name, 'icon.png');
+  const root = path.join(repo, plugin);
+  const source = path.join(repo, 'branding', 'marketplace', plugin, 'icon.png');
   const target = path.join(root, manifest.icon);
   fs.mkdirSync(root);
   fs.mkdirSync(path.dirname(source), { recursive: true });
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest));
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ ...manifest, name }));
   fs.writeFileSync(source, png(256));
   return { root, source, target };
 }
+
+test('GitLume keeps its original artwork directory after changing Marketplace identity', t => {
+  const { root, source, target } = fixture(t, 'gitlume', 'gitlume-scm');
+  syncMarketplaceIcon(root);
+  assert.deepEqual(fs.readFileSync(target), fs.readFileSync(source));
+  assert.throws(() => syncMarketplaceIcon(fixture(t, 'gitlume').root), /package\.json/);
+});
 
 test('sync the current branding PNG exactly, including on a rebuild', t => {
   const { root, source, target } = fixture(t);

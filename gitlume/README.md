@@ -1,14 +1,16 @@
-# GitLume
+# GitLume SCM
 
 GitLume 在 VS Code 中展示提交图、文件和目录历史、逐行代码归属。通过原生「源代码管理」面板可以暂存、提交和推送，也可以接入自选模型生成提交说明。浏览历史和手动提交无需配置 AI。
 
 ## 安装
 
-需要 VS Code 桌面版 1.95 或更高版本、本机 Git 和已启用的内置 Git 扩展。在「扩展」视图的「…」菜单选择「从 VSIX 安装」，打开 `gitlume-0.1.1.vsix`。也可以在安装包所在目录执行以下命令。
+需要 VS Code 桌面版 1.95 或更高版本、本机 Git 和已启用的内置 Git 扩展。GitLume SCM 的扩展标识为 `bitlumen.gitlume-scm`。在「扩展」视图的「…」菜单选择「从 VSIX 安装」，打开 `gitlume-scm-0.1.1.vsix`。也可以在安装包所在目录执行以下命令。
 
 ```sh
-code --install-extension gitlume-0.1.1.vsix
+code --install-extension gitlume-scm-0.1.1.vsix
 ```
+
+如果安装过其他标识的 GitLume，请先禁用旧扩展，避免命令冲突。原有 `gitlume.*` 设置继续生效，切换后请核对当前模型并按需重新输入 API Key。
 
 打开受信任的本地 Git 仓库，在命令面板搜索 `GitLume`。多仓库工作区可从对应仓库的源代码管理菜单发起操作，或在命令面板选择仓库。
 
@@ -90,7 +92,7 @@ npm test
 npm run test:vsix
 ```
 
-验证通过后，当前目录只保留最新的 `gitlume-<版本号>.vsix`，自动清理 `out/`、`dist/` 和当前目录的 `*.tsbuildinfo`。替换或删除前会核对包内发布者、插件名和版本。验证失败时保留原包和构建现场。单独执行 `npm run package` 只打包，不验证或清理。
+验证通过后，当前目录只保留最新的 `gitlume-scm-<版本号>.vsix`，自动清理 `out/`、`dist/` 和当前目录的 `*.tsbuildinfo`。替换或删除前会核对包内发布者、插件名和版本。验证失败时保留原包和构建现场。单独执行 `npm run package` 只打包，不验证或清理。
 
 构建时会校验并同步仓库中的 `branding/marketplace/gitlume/icon.png`，无需手动复制图标。
 

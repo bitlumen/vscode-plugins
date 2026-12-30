@@ -1,6 +1,6 @@
 {
-  "name": "gitlume",
-  "displayName": "GitLume",
+  "name": "gitlume-scm",
+  "displayName": "GitLume SCM",
   "publisher": "bitlumen",
   "icon": "images/icon.png",
   "repository": {
