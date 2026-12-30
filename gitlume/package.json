@@ -161,6 +161,13 @@
       }
     ],
     "menus": {
+      "scm/repository": [
+        {
+          "command": "gitlume.openGraph",
+          "when": "scmProvider == git",
+          "group": "inline@10"
+        }
+      ],
       "scm/title": [
         {
           "command": "gitlume.openGraph",

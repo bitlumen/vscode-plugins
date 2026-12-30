@@ -2,6 +2,17 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { formatOverview, selectRepository } = require('../out/git/overview');
 
+test('仓库行只显示提交图，Changes 仍提供图与 AI 入口', () => {
+  const { menus, commands } = require('../package.json').contributes;
+  assert.deepEqual(menus['scm/repository'], [
+    { command: 'gitlume.openGraph', when: 'scmProvider == git', group: 'inline@10' },
+  ]);
+  assert.equal(commands.find(c => c.command === 'gitlume.openGraph').icon, '$(git-merge)');
+  for (const name of ['openGraph', 'generateMessage']) {
+    assert.ok(menus['scm/title'].some(item => item.command === 'gitlume.' + name));
+  }
+});
+
 function repository(path, HEAD) {
   return {
     rootUri: { fsPath: path, toString: () => 'file://' + path },

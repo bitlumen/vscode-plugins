@@ -45,6 +45,12 @@ exports.run = async function() {
     await waitFor(()=>vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='output' && doc.getText().includes('second-worktree')),'second repo overview');
     await command('showRepository',{rootUri:root});
     await waitFor(()=>vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='output' && doc.getText().includes('已暂存  1 项')),'overview');
+    for (const rootUri of [secondRoot, root, secondRoot]) {
+      await command('openGraph', { rootUri });
+      const label = 'Git Graph · ' + path.basename(rootUri.fsPath);
+      await waitFor(()=>vscode.window.tabGroups.activeTabGroup.activeTab?.label === label, 'graph for selected repository');
+    }
+    assert.equal(tabs().filter(tab=>tab.label.startsWith('Git Graph · ')).length, 2);
     report('SCM commands target the selected repository in a multi-root workspace');
     const file = vscode.Uri.joinPath(root,'src/view.ts');
     const doc = await vscode.workspace.openTextDocument(file);
