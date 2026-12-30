@@ -51,10 +51,17 @@ async function testEditing(root, calls) {
   const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'sample.txt'));
   const end = doc.lineAt(2).range.end;
   const editor = await vscode.window.showTextDocument(doc, { preview: false, selection: new vscode.Range(end, end) });
-  await command('workbench.action.focusActiveEditorGroup');
-  await waitFor(() => vscode.window.state.focused && vscode.window.activeTextEditor === editor &&
-    editor.selection.active.isEqual(end),
-    'active sample editor and insertion point');
+  async function focusForTyping(label) {
+    // An active editor group can still be in a background window.
+    if (!vscode.window.state.focused && (await vscode.commands.getCommands(true)).includes('workbench.action.focusWindow')) {
+      await command('workbench.action.focusWindow');
+    }
+    await command('workbench.action.focusActiveEditorGroup');
+    await waitFor(() => vscode.window.state.focused && vscode.window.activeTextEditor === editor &&
+      editor.selection.isEmpty && editor.selection.active.isEqual(doc.lineAt(2).range.end), label);
+  }
+
+  await focusForTyping('active sample editor and insertion point');
   // The editor can cancel the first inline invocation while it finishes opening.
   // Retry only before the loopback server sees a request, never after a response.
   await command('editlume.completion.trigger');
@@ -69,12 +76,6 @@ async function testEditing(root, calls) {
     return doc.lineAt(2).text === 'const total = 42;';
   }, 'native inline acceptance');
   report('Native inline suggestion accepted via Chat Completions SSE');
-
-  async function focusForTyping(label) {
-    await command('workbench.action.focusActiveEditorGroup');
-    await waitFor(() => vscode.window.state.focused && vscode.window.activeTextEditor === editor &&
-      editor.selection.isEmpty && editor.selection.active.isEqual(doc.lineAt(2).range.end), label);
-  }
 
   await setAuto('completion', true);
   await focusForTyping('cursor after inline acceptance');
@@ -181,8 +182,9 @@ exports.run = async function () {
   try {
     const root = vscode.workspace.workspaceFolders[0].uri;
     assert.equal(path.relative(root.fsPath, path.join(path.dirname(process.env.EDITLUME_REPORT), 'workspace')), '');
-    const extension = vscode.extensions.getExtension('bitlumen.editlume');
+    const extension = vscode.extensions.getExtension('bitlumen.editlume-ai');
     assert.ok(extension, 'EditLume must be installed or under development');
+    assert.equal(extension.packageJSON.displayName, 'EditLume AI');
     if (process.env.EDITLUME_INSTALLED === '1') {
       assert.equal(path.basename(path.dirname(extension.extensionPath)), 'extensions');
       assert.equal(extension.packageJSON.version, require('../package.json').version);

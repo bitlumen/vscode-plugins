@@ -61,8 +61,8 @@ function buildOutputs(root) {
 
 async function obsoleteFiles(root, { publisher, name, version }, checkPackage) {
   const files = [];
-  // The original GitLume packages used the directory name. Try the longer
-  // current name first because both filenames start with "gitlume-".
+  // Legacy packages used the directory name, which also prefixes the current
+  // Marketplace name. Match the current name first.
   const names = [name];
   const plugin = path.basename(root);
   if (publisher === 'bitlumen' && plugin !== name && marketplaceName(plugin) === name) names.push(plugin);

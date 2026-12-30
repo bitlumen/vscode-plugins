@@ -7,6 +7,7 @@ const test = require('node:test');
 const { createHash } = require('node:crypto');
 const { selectTarget, rehearse } = require('./release.cjs');
 const { ZipFile } = createRequire(path.resolve('package.json'))('yazl');
+const identities = { editlume: 'editlume-ai', gitlume: 'gitlume-scm' };
 const env = { VSCE_PAT: 'test-only', Vsce_Pat: 'test-only', AZURE_CLIENT_SECRET: 'test-only',
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'test-only' };
 
@@ -19,7 +20,7 @@ async function fixture(t, plugin = 'editlume') {
     fs.rmSync(repo, { recursive: true, force: true });
   });
   const root = path.join(repo, plugin);
-  const name = plugin === 'gitlume' ? 'gitlume-scm' : plugin;
+  const name = identities[plugin];
   const manifest = { name, version: '0.1.0', publisher: 'bitlumen' };
   fs.mkdirSync(root);
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest));
@@ -56,7 +57,8 @@ const manual = plugin => ({
 });
 
 test('a tag or manual choice selects only the requested extension and exact VSIX', async t => {
-  for (const [plugin, file] of [['editlume', 'editlume-0.1.0.vsix'], ['gitlume', 'gitlume-scm-0.1.0.vsix']]) {
+  for (const [plugin, name] of Object.entries(identities)) {
+    const file = name + '-0.1.0.vsix';
     const { repo, root, run, built } = await fixture(t, plugin);
     const expected = { plugin, version: '0.1.0', file, tag: plugin + '-v0.1.0' };
     assert.deepEqual(selectTarget(repo, push('refs/tags/' + plugin + '-v0.1.0')), expected);
@@ -66,13 +68,17 @@ test('a tag or manual choice selects only the requested extension and exact VSIX
   }
 });
 
-test('the GitLume Marketplace name is not the tag prefix, workflow option or directory', async t => {
-  const { repo, root, manifest } = await fixture(t, 'gitlume');
-  assert.throws(() => selectTarget(repo, manual('gitlume-scm')), /Choose/);
-  assert.throws(() => selectTarget(repo, push('refs/tags/gitlume-scm-v0.1.0')), /Expected/);
-  assert.throws(() => selectTarget(repo, push('refs/tags/gitlume-v0.1.1')), /Expected tag gitlume-v0.1.0/);
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ ...manifest, name: 'gitlume' }));
-  assert.throws(() => selectTarget(repo, manual('gitlume')), /bitlumen\.gitlume-scm/);
+test('workflow choices and tag prefixes use directory names, manifests require the new Marketplace names', async t => {
+  for (const [plugin, name] of Object.entries(identities)) {
+    const { repo, root, manifest } = await fixture(t, plugin);
+    assert.throws(() => selectTarget(repo, manual(name)), /Choose/);
+    assert.throws(() => selectTarget(repo, push(`refs/tags/${name}-v0.1.0`)), /Expected/);
+    assert.throws(() => selectTarget(repo, push(`refs/tags/${plugin}-v0.1.1`)),
+      { message: `Version mismatch. Expected tag ${plugin}-v0.1.0` });
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ ...manifest, name: plugin }));
+    assert.throws(() => selectTarget(repo, manual(plugin)),
+      { message: `Expected bitlumen.${name} in ${plugin}/package.json` });
+  }
 });
 
 test('branch pushes, unrelated events, invalid choices and mismatched tags cannot select a package', async t => {

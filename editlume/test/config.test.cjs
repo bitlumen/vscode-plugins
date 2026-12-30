@@ -85,23 +85,23 @@ test('one sliding window covers all roles and backoff never switches services', 
   assert.equal(limit.wait('a', 2, 80000), 0);
 });
 
-test('EditLume identity is consistent across the manifest, lockfile, commands and settings', () => {
+test('EditLume AI keeps its Marketplace identity separate from the existing command and settings namespace', () => {
   const pkg = require('../package.json');
   const lock = require('../package-lock.json');
-  assert.equal(pkg.publisher + '.' + pkg.name, 'bitlumen.editlume');
-  assert.equal(pkg.displayName, 'EditLume');
+  assert.equal(pkg.publisher + '.' + pkg.name, 'bitlumen.editlume-ai');
+  assert.equal(pkg.displayName, 'EditLume AI');
   assert.equal(lock.name, pkg.name);
   assert.equal(lock.packages[''].name, pkg.name);
   const { commands, configuration, keybindings, menus } = pkg.contributes;
-  assert.equal(configuration.title, pkg.displayName);
+  assert.equal(configuration.title, 'EditLume');
   for (const { command, category } of commands) {
-    assert.ok(command.startsWith(pkg.name + '.'), command);
-    assert.equal(category, pkg.displayName);
+    assert.ok(command.startsWith('editlume.'), command);
+    assert.equal(category, 'EditLume');
   }
   for (const entry of [...keybindings, ...menus.commandPalette]) {
     assert.ok(commands.some(item => item.command === entry.command), entry.command);
   }
-  for (const name of Object.keys(configuration.properties)) assert.ok(name.startsWith(pkg.name + '.'), name);
+  for (const name of Object.keys(configuration.properties)) assert.ok(name.startsWith('editlume.'), name);
 });
 
 test('manifest keeps all endpoint and privacy settings outside workspace control', () => {

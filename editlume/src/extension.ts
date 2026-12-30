@@ -25,6 +25,6 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('editlume.showStats', () => service.showStats()),
     vscode.commands.registerCommand('editlume.openSettings', () =>
-      vscode.commands.executeCommand('workbench.action.openSettings', '@ext:bitlumen.editlume')),
+      vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`)),
   );
 }

@@ -48,7 +48,8 @@ test('only manual releases can create a tag at the exact run commit, never at br
     ]);
   }
   for (const invalid of [{ GITHUB_EVENT_NAME: 'push' }, { GITHUB_SHA: 'main' },
-    { RELEASE_TAG: 'gitlume-scm-v0.1.1' }, { RELEASE_TAG: '../other' }, { GITHUB_TOKEN: '' }]) {
+    { RELEASE_TAG: 'editlume-ai-v0.1.1' }, { RELEASE_TAG: 'gitlume-scm-v0.1.1' },
+    { RELEASE_TAG: '../other' }, { GITHUB_TOKEN: '' }]) {
     const mock = api();
     await assert.rejects(releaseTag('create', { ...env, ...invalid }, mock.request), /manual release/);
     assert.deepEqual(mock.calls, []);

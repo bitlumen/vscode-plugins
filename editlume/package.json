@@ -1,6 +1,6 @@
 {
-  "name": "editlume",
-  "displayName": "EditLume",
+  "name": "editlume-ai",
+  "displayName": "EditLume AI",
   "description": "通过自选模型提供行内代码补全和同文件下一处编辑建议。两项功能可分别指定 API 地址、协议和模型。",
   "version": "0.1.1",
   "license": "SEE LICENSE IN dist/LICENSE.txt",

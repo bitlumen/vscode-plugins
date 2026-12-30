@@ -46,7 +46,12 @@
 
 ## 发布命令
 
-两个插件独立发布。GitLume 的扩展标识为 `bitlumen.gitlume-scm`，目录、发布选项和标签前缀仍用 `gitlume`。以下命令在仓库根目录用 PowerShell 执行。
+两个插件独立发布。以下命令在仓库根目录用 PowerShell 执行。
+
+| 插件 | 扩展标识 | 目录和发布选项 | 发布标签 |
+| --- | --- | --- | --- |
+| EditLume AI | `bitlumen.editlume-ai` | `editlume` | `editlume-v<版本>` |
+| GitLume SCM | `bitlumen.gitlume-scm` | `gitlume` | `gitlume-v<版本>` |
 
 ### 本地演练
 
@@ -65,7 +70,7 @@ npm --prefix .\gitlume run release:dry-run
 
 也可以**直接推送标签触发发布**。两种方式任选其一。先确认当前提交已包含目标插件的版本更新，`package.json` 与 `package-lock.json` 版本一致，且该版本尚未发布。
 
-下面的命令从当前提交读取版本，生成 `editlume-v<版本>` 或 `gitlume-v<版本>` 标签。发布 GitLume 时将首行改为 `$plugin = 'gitlume'`。
+下面的命令从当前提交读取版本并生成对应标签。发布 GitLume SCM 时将首行改为 `$plugin = 'gitlume'`。
 
 ```powershell
 $plugin = 'editlume'

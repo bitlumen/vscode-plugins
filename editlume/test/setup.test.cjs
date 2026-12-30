@@ -4,6 +4,24 @@ const { readFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { compileFunction } = require('node:vm');
 
+test('open settings filters by the active extension ID', () => {
+  const commands = new Map();
+  const vscode = {
+    commands: { registerCommand: (id, run) => commands.set(id, run), executeCommand: (...args) => args },
+    workspace: { onDidChangeConfiguration() {} }
+  };
+  const modules = {
+    vscode, './service': { Service: class {} }, './completion': { Completion: class {} },
+    './nextEdit': { NextEdit: class {} }, './setup': { setupCommands() {} }
+  };
+  const filename = require.resolve('../out/extension');
+  const extension = {};
+  compileFunction(readFileSync(filename, 'utf8'), ['exports', 'require'], { filename })(extension, id => modules[id]);
+  const id = 'test.custom-extension';
+  extension.activate({ extension: { id }, subscriptions: [], secrets: { onDidChange() {} } });
+  assert.deepEqual(commands.get('editlume.openSettings')(), ['workbench.action.openSettings', '@ext:' + id]);
+});
+
 // Isolate the command dialogs and secret store. No prompts in the user's own VS Code profile.
 function fixture(t) {
   const values = new Map();

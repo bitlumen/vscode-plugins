@@ -46,11 +46,13 @@ function fixture(t, plugin = manifest.name, name = plugin) {
   return { root, source, target };
 }
 
-test('GitLume keeps its original artwork directory after changing Marketplace identity', t => {
-  const { root, source, target } = fixture(t, 'gitlume', 'gitlume-scm');
-  syncMarketplaceIcon(root);
-  assert.deepEqual(fs.readFileSync(target), fs.readFileSync(source));
-  assert.throws(() => syncMarketplaceIcon(fixture(t, 'gitlume').root), /package\.json/);
+test('renamed extensions keep their original artwork directories', t => {
+  for (const [plugin, name] of [['editlume', 'editlume-ai'], ['gitlume', 'gitlume-scm']]) {
+    const { root, source, target } = fixture(t, plugin, name);
+    syncMarketplaceIcon(root);
+    assert.deepEqual(fs.readFileSync(target), fs.readFileSync(source));
+    assert.throws(() => syncMarketplaceIcon(fixture(t, plugin).root), /package\.json/);
+  }
 });
 
 test('sync the current branding PNG exactly, including on a rebuild', t => {

@@ -1,14 +1,16 @@
-# EditLume
+# EditLume AI
 
 EditLume 在 VS Code 中提供行内代码补全和同文件的下一处编辑建议。输入时，光标处会显示可接受的灰字。修改字段名或函数参数后，EditLume 可以标出另一处相关代码，供你预览和确认。两项功能可共用一个 API，也可分别指定服务地址、协议、模型和密钥。
 
 ## 安装
 
-需要 VS Code 桌面版 1.95 或更高版本。在「扩展」视图的「…」菜单中选择「从 VSIX 安装」，打开 `editlume-0.1.1.vsix`。也可以在安装包所在目录执行以下命令。
+需要 VS Code 桌面版 1.95 或更高版本。EditLume AI 的扩展标识为 `bitlumen.editlume-ai`。在「扩展」视图的「…」菜单中选择「从 VSIX 安装」，打开 `editlume-ai-0.1.1.vsix`。也可以在安装包所在目录执行以下命令。
 
 ```sh
-code --install-extension editlume-0.1.1.vsix
+code --install-extension editlume-ai-0.1.1.vsix
 ```
+
+如果安装过其他标识的 EditLume，请先禁用旧扩展，避免命令冲突和重复请求。原有 `editlume.*` 设置继续生效，切换后请按需重新输入 API Key。
 
 ## 配置模型
 
@@ -41,7 +43,7 @@ code --install-extension editlume-0.1.1.vsix
 
 ## 设置示例
 
-在设置页搜索 `@ext:bitlumen.editlume`。下面的用户级 `settings.json` 示例分别为两个功能指定模型。请将域名和模型 ID 替换为服务商提供的值，再通过「EditLume: 设置或更换 API Key」录入密钥。
+在设置页搜索 `@ext:bitlumen.editlume-ai`。下面的用户级 `settings.json` 示例分别为两个功能指定模型。请将域名和模型 ID 替换为服务商提供的值，再通过「EditLume: 设置或更换 API Key」录入密钥。
 
 ```json
 {
@@ -94,7 +96,7 @@ npm test
 npm run test:vsix
 ```
 
-验证通过后，当前目录只保留最新的 `editlume-<版本号>.vsix`，自动清理 `out/`、`dist/` 和当前目录的 `*.tsbuildinfo`。替换或删除前会核对包内发布者、插件名和版本。验证失败时保留原包和构建现场。单独执行 `npm run package` 只打包，不验证或清理。
+验证通过后，当前目录只保留最新的 `editlume-ai-<版本号>.vsix`，自动清理 `out/`、`dist/` 和当前目录的 `*.tsbuildinfo`。替换或删除前会核对包内发布者、插件名和版本。验证失败时保留原包和构建现场。单独执行 `npm run package` 只打包，不验证或清理。
 
 构建时会校验并同步仓库中的 `branding/marketplace/editlume/icon.png`，无需手动复制图标。
 

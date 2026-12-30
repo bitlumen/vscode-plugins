@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { checkMarketplaceVersion } = require('./marketplace-version.cjs');
 
-const edit = { publisher: 'bitlumen', name: 'editlume', version: '0.1.1' };
+const edit = { publisher: 'bitlumen', name: 'editlume-ai', version: '0.1.1' };
 const git = { ...edit, name: 'gitlume-scm' };
 
 function gallery(plugin, versions = []) {
@@ -66,6 +66,7 @@ test('a wrong extension, incomplete data, error response or invalid JSON never m
   for (const value of [
     {}, { errorCode: 1, ...gallery(edit) }, { results: [{ extensions: [] }] }, wrongCount,
     gallery(git, ['0.1.0']), gallery({ ...edit, publisher: 'other' }, ['0.1.0']),
+    gallery({ ...edit, name: 'editlume' }, ['0.1.1']),
     missingVersions, gallery(edit, ['1.2']), gallery(edit, [['0.1.1']]), new Response('not JSON'), 401, 403, 404
   ]) {
     const { result, calls } = query(edit, value);
