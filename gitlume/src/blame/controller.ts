@@ -4,7 +4,10 @@ import { Cancelled, UserError, gitPath } from '../git/client';
 import { contextFor, ensureOpen, type Context, report } from '../git/repositories';
 import type { HistoryPanels } from '../history/panel';
 import { attributionHover, matchesDocument, CommitMessages, actions, type BlameAction } from './hover';
-import { type Attribution, type LineRange, blame, label, requiredRanges } from './model';
+import { type Attribution, type LineRange, background, blame, label, requiredRanges } from './model';
+import { options as readOptions } from './options';
+
+export type LineContext = { uri: vscode.Uri; lineNumber: number };
 
 type Cache = { file: string; version: number; head?: string; ctx: Context; ranges: LineRange[]; lines: Map<number, Attribution> };
 type Watch = {
@@ -16,6 +19,13 @@ type Watch = {
 function current(editor: vscode.TextEditor | undefined): vscode.TextEditor {
   if (!editor || editor.document.uri.scheme !== 'file') throw new UserError('请先打开工作树中的文本文件。');
   return editor;
+}
+
+function tabFiles(tab: vscode.Tab): string[] {
+  const input = tab.input;
+  if (input instanceof vscode.TabInputText) return [input.uri.toString()];
+  if (input instanceof vscode.TabInputTextDiff) return [input.original.toString(), input.modified.toString()];
+  return [];
 }
 
 function staged(ctx: Context, file: vscode.Uri): boolean {
@@ -33,16 +43,31 @@ export class BlameController implements vscode.Disposable {
   });
   private readonly all = vscode.window.createTextEditorDecorationType({
     before: {
-      color: new vscode.ThemeColor('editorCodeLens.foreground'), margin: '0 2ch 0 0',
-      backgroundColor: new vscode.ThemeColor('editor.inactiveSelectionBackground'), width: '34ch',
+      color: new vscode.ThemeColor('editor.foreground'), margin: '0 1.5ch 0 0',
     },
   });
   private lineOverride?: boolean;
+  private lastFiles = '';
+  private lastLines = '';
+  private clock?: NodeJS.Timeout;
 
   constructor(private readonly panels: HistoryPanels) {
     this.subscriptions.push(this.inline, this.all,
       vscode.window.onDidChangeVisibleTextEditors(() => this.sync()),
       vscode.window.onDidChangeActiveTextEditor(() => this.sync()),
+      vscode.window.onDidChangeActiveColorTheme(() => this.redraw()),
+      // VS Code can keep a TextDocument alive after its last tab is closed.
+      vscode.window.tabGroups.onDidChangeTabs(({ closed }) => {
+        if (!closed.length || !this.wholeFiles.size) return;
+        const removed = new Set(closed.flatMap(tabFiles));
+        for (const group of vscode.window.tabGroups.all) {
+          for (const tab of group.tabs) for (const file of tabFiles(tab)) removed.delete(file);
+        }
+        for (const doc of this.wholeFiles) {
+          if (removed.has(doc.uri.toString())) this.wholeFiles.delete(doc);
+        }
+        this.sync();
+      }),
       vscode.window.onDidChangeTextEditorSelection(event => {
         const watch = this.watchers.get(event.textEditor);
         if (watch && !watch.whole) this.schedule(event.textEditor, watch, 60);
@@ -56,6 +81,7 @@ export class BlameController implements vscode.Disposable {
         for (const [editor, watch] of this.watchers) {
           if (editor.document === doc) this.remove(editor, watch);
         }
+        this.menu();
       }),
       vscode.workspace.onDidChangeTextDocument(event => {
         if (!event.contentChanges.length) return;
@@ -68,13 +94,14 @@ export class BlameController implements vscode.Disposable {
           this.lineOverride = undefined;
           this.sync();
         }
+        if (event.affectsConfiguration('gitlume.blame')) this.redraw();
       }),
       vscode.languages.registerHoverProvider({ scheme: 'file' }, {
         provideHover: (doc, position, token) => this.hover(doc, position.line, token),
       }),
       vscode.commands.registerCommand('gitlume.blameLink', async (handle, version, line, id, action) => {
         try {
-          const editor = this.editors().find(e => matchesDocument(e.document, handle) && this.watchers.has(e));
+          const editor = this.editorForLine(e => matchesDocument(e.document, handle) && this.watchers.has(e), line);
           if (!editor || editor.document.version !== version || !Number.isInteger(line) ||
               line < 0 || line >= editor.document.lineCount || typeof id !== 'string' || !id || !actions.includes(action)) {
             throw new UserError('归属链接已过期，请重新悬停后操作。');
@@ -108,9 +135,33 @@ export class BlameController implements vscode.Disposable {
     return active ? [active, ...others] : others;
   }
 
-  async toggleFile(): Promise<void> {
-    const editor = current(vscode.window.activeTextEditor);
+  private editorForLine(matches: (editor: vscode.TextEditor) => boolean, line: number): vscode.TextEditor | undefined {
+    const candidates = this.editors().filter(matches);
+    // Split editors can display disjoint regions of the same large document.
+    return candidates.find(editor => this.watchers.get(editor)?.cache?.lines.has(line)) ?? candidates[0];
+  }
+
+  private fromMenu(target: LineContext): vscode.TextEditor {
+    const editor = this.editorForLine(e => e.document.uri.toString() === target?.uri?.toString(), target?.lineNumber - 1);
+    if (!editor || !Number.isInteger(target.lineNumber) || target.lineNumber < 1 ||
+        target.lineNumber > editor.document.lineCount) throw new UserError('所选行已不可用，请重新打开行号菜单。');
+    return current(editor);
+  }
+
+  async lineAction(target: LineContext, action: BlameAction): Promise<void> {
+    const editor = this.fromMenu(target);
+    const line = target.lineNumber - 1;
+    const expected = this.watchers.get(editor)?.cache?.lines.get(line)?.id;
+    if (!this.wholeFiles.has(editor.document) || !expected) {
+      throw new UserError('这一行尚无可用的提交，请检查归属后重试。');
+    }
+    await this.act(editor, line, action, expected);
+  }
+
+  async toggleFile(target?: LineContext, enable?: boolean): Promise<void> {
+    const editor = target ? this.fromMenu(target) : current(vscode.window.activeTextEditor);
     const doc = editor.document;
+    if (this.wholeFiles.has(doc) === enable) return;
     if (this.wholeFiles.delete(doc)) {
       this.sync();
       return;
@@ -135,6 +186,7 @@ export class BlameController implements vscode.Disposable {
 
   private async act(editor: vscode.TextEditor, line: number, action: BlameAction, expected?: string): Promise<void> {
     const watch = this.watch(editor);
+    const previous = watch.cache;
     const expired = () => new UserError('此行的代码归属已改变，请重新核对后操作。');
     try {
       const data = await this.read(editor, watch, line);
@@ -167,6 +219,10 @@ export class BlameController implements vscode.Disposable {
       throw error;
     } finally {
       this.sync();
+      // A line lookup may have replaced a pending decoration refresh.
+      if (watch.whole && this.watchers.get(editor) === watch && (!watch.cache || previous !== watch.cache)) {
+        this.schedule(editor, watch, 0);
+      }
     }
   }
 
@@ -198,6 +254,7 @@ export class BlameController implements vscode.Disposable {
     watch.cache = undefined;
     this.clear(editor);
     this.schedule(editor, watch, 280);
+    if (watch.whole && editor.document === vscode.window.activeTextEditor?.document) this.menu();
   }
 
   private remove(editor: vscode.TextEditor, watch: Watch): void {
@@ -205,6 +262,10 @@ export class BlameController implements vscode.Disposable {
     watch.task?.abort();
     watch.repository?.dispose();
     this.watchers.delete(editor);
+    if (this.clock && ![...this.watchers.values()].some(w => w.whole)) {
+      clearInterval(this.clock);
+      this.clock = undefined;
+    }
     if (vscode.window.visibleTextEditors.includes(editor)) this.clear(editor);
   }
 
@@ -224,6 +285,35 @@ export class BlameController implements vscode.Disposable {
       watch.whole = whole;
       if (!previous || !whole) this.schedule(editor, watch, 60);
     }
+    this.menu();
+  }
+
+  private menu(): void {
+    const files = Array.from(this.wholeFiles, doc => doc.uri.toString());
+    const key = JSON.stringify(files);
+    if (this.lastFiles !== key) {
+      this.lastFiles = key;
+      void vscode.commands.executeCommand('setContext', 'gitlume.blameFiles', files);
+    }
+    const active = vscode.window.activeTextEditor;
+    const committed = new Set<number>();
+    for (const [editor, watch] of this.watchers) {
+      if (watch.whole && editor.document === active?.document) {
+        watch.cache?.lines.forEach((v, line) => { if (v.id) committed.add(line + 1); });
+      }
+    }
+    const lines = [...committed];
+    const lineKey = lines.join(',');
+    if (lineKey !== this.lastLines) {
+      this.lastLines = lineKey;
+      void vscode.commands.executeCommand('setContext', 'gitlume.committedLines', lines);
+    }
+  }
+
+  private redraw(): void {
+    for (const [editor, watch] of this.watchers) {
+      if (watch.whole && watch.cache) this.schedule(editor, watch, 0);
+    }
   }
 
   private schedule(editor: vscode.TextEditor, watch: Watch, delay: number): void {
@@ -237,7 +327,6 @@ export class BlameController implements vscode.Disposable {
   }
 
   private async read(editor: vscode.TextEditor, watch: Watch, line?: number): Promise<Cache> {
-    clearTimeout(watch.timer);
     const doc = editor.document;
     const version = doc.version;
     const cursor = line ?? editor.selection.active.line;
@@ -247,6 +336,7 @@ export class BlameController implements vscode.Disposable {
     const needed = whole && visible.length ? visible : [{ start: cursor, end: cursor }];
     if (cached && cached.version === version && cached.head === cached.ctx.repo.state.HEAD?.commit &&
         needed.every(part => cached.ranges.some(range => range.start <= part.start && range.end >= part.end))) return cached;
+    clearTimeout(watch.timer);
     const ranges = requiredRanges(doc.lineCount, needed);
     watch.task?.abort();
     const task = watch.task = new AbortController();
@@ -270,9 +360,29 @@ export class BlameController implements vscode.Disposable {
     const data = await this.read(editor, watch);
     if (data !== watch.cache || data.version !== editor.document.version || watch !== this.watchers.get(editor)) return;
     const options: vscode.DecorationOptions[] = [];
+    const display = readOptions();
+    const relativeTime = display.format === 'relative' && display.fields.includes('date');
+    if (watch.whole && relativeTime && !this.clock) this.clock = setInterval(() => this.redraw(), 60_000);
+    if (!relativeTime && this.clock) {
+      clearInterval(this.clock);
+      this.clock = undefined;
+    }
+    const theme = vscode.window.activeColorTheme.kind;
+    const contrast = theme === vscode.ColorThemeKind.HighContrast || theme === vscode.ColorThemeKind.HighContrastLight;
+    const now = Date.now();
+    const styles = new Map<Attribution, vscode.DecorationInstanceRenderOptions>();
     const add = (value: Attribution, line: number) => {
       const range = editor.document.lineAt(line).range;
-      options.push({ range, renderOptions: { [watch.whole ? 'before' : 'after']: { contentText: label(value, watch.whole) } } });
+      let renderOptions = styles.get(value);
+      if (!renderOptions) {
+        const contentText = label(value, watch.whole, display, now);
+        renderOptions = watch.whole ? { before: {
+          contentText, width: display.width, backgroundColor: contrast ? undefined : background(value, display.background, now),
+          fontStyle: value.id ? 'normal' : 'italic',
+        } } : { after: { contentText } };
+        styles.set(value, renderOptions);
+      }
+      options.push({ range, renderOptions });
     };
     if (watch.whole) data.lines.forEach(add);
     else {
@@ -281,11 +391,13 @@ export class BlameController implements vscode.Disposable {
       if (value) add(value, line);
     }
     editor.setDecorations(watch.whole ? this.all : this.inline, options);
+    if (watch.whole) this.menu();
   }
 
   dispose(): void {
     for (const [editor, watch] of this.watchers) this.remove(editor, watch);
     this.wholeFiles.clear();
+    this.menu();
     this.subscriptions.forEach(sub => sub.dispose());
   }
 }

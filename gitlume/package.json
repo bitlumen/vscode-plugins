@@ -158,6 +158,46 @@
         "title": "AI 智能拆分暂存更改",
         "category": "GitLume",
         "icon": "$(split-horizontal)"
+      },
+      {
+        "command": "gitlume.showFileBlame",
+        "title": "使用 Git Blame 显示代码归属",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.hideFileBlame",
+        "title": "关闭代码归属",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.blameDiff",
+        "title": "查看此次提交的差异",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.blameDetails",
+        "title": "查看提交详情",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.blameGraph",
+        "title": "在提交图中定位",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.blameCopy",
+        "title": "复制提交 ID",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.blameHistory",
+        "title": "在文件历史中查看",
+        "category": "GitLume"
+      },
+      {
+        "command": "gitlume.blameOptions",
+        "title": "代码归属显示选项…",
+        "category": "GitLume"
       }
     ],
     "menus": {
@@ -207,11 +247,6 @@
           "command": "gitlume.locateInGraph",
           "when": "resourceScheme == file",
           "group": "gitlume@2"
-        },
-        {
-          "command": "gitlume.toggleFileBlame",
-          "group": "navigation@78",
-          "when": "resourceScheme == file"
         },
         {
           "command": "gitlume.toggleLineBlame",
@@ -298,6 +333,78 @@
           "group": "models@7",
           "when": "config.gitlume.ai.enableSplit"
         }
+      ],
+      "editor/lineNumber/context": [
+        {
+          "command": "gitlume.showFileBlame",
+          "when": "resourceScheme == file && resource not in gitlume.blameFiles",
+          "group": "gitlume@1"
+        },
+        {
+          "command": "gitlume.hideFileBlame",
+          "when": "resourceScheme == file && resource in gitlume.blameFiles",
+          "group": "gitlume@2"
+        },
+        {
+          "command": "gitlume.blameDiff",
+          "when": "resourceScheme == file && resource in gitlume.blameFiles && editorLineNumber in gitlume.committedLines",
+          "group": "gitlume@3"
+        },
+        {
+          "command": "gitlume.blameDetails",
+          "when": "resourceScheme == file && resource in gitlume.blameFiles && editorLineNumber in gitlume.committedLines",
+          "group": "gitlume@4"
+        },
+        {
+          "command": "gitlume.blameGraph",
+          "when": "resourceScheme == file && resource in gitlume.blameFiles && editorLineNumber in gitlume.committedLines",
+          "group": "gitlume@5"
+        },
+        {
+          "command": "gitlume.blameCopy",
+          "when": "resourceScheme == file && resource in gitlume.blameFiles && editorLineNumber in gitlume.committedLines",
+          "group": "gitlume@6"
+        },
+        {
+          "command": "gitlume.blameHistory",
+          "when": "resourceScheme == file && resource in gitlume.blameFiles && editorLineNumber in gitlume.committedLines",
+          "group": "gitlume@7"
+        },
+        {
+          "command": "gitlume.blameOptions",
+          "when": "resourceScheme == file && resource in gitlume.blameFiles",
+          "group": "gitlume@8"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "gitlume.showFileBlame",
+          "when": "false"
+        },
+        {
+          "command": "gitlume.hideFileBlame",
+          "when": "false"
+        },
+        {
+          "command": "gitlume.blameDiff",
+          "when": "false"
+        },
+        {
+          "command": "gitlume.blameDetails",
+          "when": "false"
+        },
+        {
+          "command": "gitlume.blameGraph",
+          "when": "false"
+        },
+        {
+          "command": "gitlume.blameCopy",
+          "when": "false"
+        },
+        {
+          "command": "gitlume.blameHistory",
+          "when": "false"
+        }
       ]
     },
     "configuration": {
@@ -314,6 +421,54 @@
           "type": "boolean",
           "default": false,
           "description": "自动显示当前行的作者、日期和提交摘要。启用前可关闭内置 Git 的行尾注释以避免重复。"
+        },
+        "gitlume.blame.fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "date",
+              "author",
+              "commit"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "default": [
+            "date",
+            "author"
+          ],
+          "description": "整文件归属栏的显示内容，可选择日期、作者和提交 ID。"
+        },
+        "gitlume.blame.dateFormat": {
+          "type": "string",
+          "enum": [
+            "slash",
+            "dash",
+            "relative"
+          ],
+          "enumDescriptions": [
+            "YYYY/MM/DD",
+            "YYYY-MM-DD",
+            "相对时间"
+          ],
+          "default": "slash",
+          "description": "整文件归属栏的日期格式。"
+        },
+        "gitlume.blame.background": {
+          "type": "string",
+          "enum": [
+            "time",
+            "author",
+            "off"
+          ],
+          "enumDescriptions": [
+            "按提交时间",
+            "按作者",
+            "不着色"
+          ],
+          "default": "time",
+          "description": "整文件归属栏的背景色。高对比度主题下不着色。"
         },
         "gitlume.ai.profiles": {
           "type": "array",

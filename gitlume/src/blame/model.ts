@@ -89,11 +89,60 @@ export async function blame(git: Git, file: string, text: string, range: LineRan
   }
 }
 
-export function label(value: Attribution, whole: boolean): string {
+export type Field = 'date' | 'author' | 'commit';
+export type DateStyle = 'slash' | 'dash' | 'relative';
+export type Background = 'time' | 'author' | 'off';
+export interface DisplaySettings {
+  fields: Field[];
+  format: DateStyle;
+  background: Background;
+  width: string;
+}
+
+export function displaySettings(fields?: unknown, format?: unknown, color?: unknown): DisplaySettings {
+  const order: Field[] = ['date', 'author', 'commit'];
+  const selected = order.filter(field => Array.isArray(fields) && fields.includes(field));
+  if (!selected.length) selected.push('date', 'author');
+  const widths = { date: 10, author: 13, commit: 7 };
+  return {
+    fields: selected,
+    format: format === 'dash' || format === 'relative' ? format : 'slash',
+    background: color === 'author' || color === 'off' ? color : 'time',
+    width: selected.reduce((n, field) => n + widths[field] + 2, -1) + 'ch',
+  };
+}
+
+function dateLabel(time: number, style: DateStyle, now: number): string {
+  if (style === 'relative') {
+    const minutes = Math.floor(Math.abs(now - time) / 60_000);
+    if (minutes < 1) return '刚刚';
+    const units: [number, string][] = [[525600, '年'], [43200, '个月'], [1440, '天'], [60, '小时'], [1, '分钟']];
+    const [unit, name] = units.find(([n]) => minutes >= n)!;
+    return Math.floor(minutes / unit) + name + (time > now ? '后' : '前');
+  }
+  const d = new Date(time);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join(style === 'dash' ? '-' : '/');
+}
+
+export function background(value: Attribution, mode: Background, now: number): string | undefined {
+  if (!value.id || mode === 'off') return;
+  if (mode === 'author') {
+    const colors = ['#4285da29', '#14a87e29', '#ab70df29', '#d58b3529', '#d9679529', '#62993f29'];
+    let hash = 0;
+    for (const ch of value.author) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+    return colors[hash % colors.length];
+  }
+  const ageDays = Math.max(0, now - (value.time ?? 0)) / 86400000;
+  const alpha = Math.max(8, Math.round(53 - 5 * Math.log2(1 + ageDays)));
+  return '#3689d6' + alpha.toString(16).padStart(2, '0');
+}
+
+export function label(value: Attribution, whole: boolean, settings = displaySettings(), now = Date.now()): string {
   if (!value.id) return value.author;
-  const time = value.time === undefined ? '' : new Date(value.time).toLocaleDateString('sv-SE');
   const name = value.author.replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 40);
-  // Keep the decoration inside its fixed-width gutter, including wide CJK characters.
+  const date = value.time === undefined ? '' : dateLabel(value.time, whole ? settings.format : 'dash', now);
+  if (!whole) return `${name} · ${date} · ${value.subject.replace(/[\x00-\x1f]/g, ' ').slice(0, 120)}`;
   let short = '';
   let columns = 0;
   for (const char of name) {
@@ -101,6 +150,6 @@ export function label(value: Attribution, whole: boolean): string {
     if (columns > 11) { short += '…'; break; }
     short += char;
   }
-  return whole ? `${value.id.slice(0, 7)}  ${time}  ${short}`
-    : `${name} · ${time} · ${value.subject.replace(/[\x00-\x1f]/g, ' ').slice(0, 120)}`;
+  const parts = { date, author: short, commit: value.id.slice(0, 7) };
+  return settings.fields.map(field => parts[field]).join('  ');
 }

@@ -58,14 +58,42 @@ exports.run = async function() {
     report('SCM commands target the selected repository in a multi-root workspace');
     const file = vscode.Uri.joinPath(root,'src/view.ts');
     const doc = await vscode.workspace.openTextDocument(file);
-    await vscode.window.showTextDocument(doc, {preview:false});
-    await command('toggleFileBlame');
-    async function hovers(line) {
-      const values = await vscode.commands.executeCommand('vscode.executeHoverProvider',file,new vscode.Position(line,2));
+    const editor = await vscode.window.showTextDocument(doc, {preview:false});
+    const source = { uri: file, lineNumber: 1 };
+    await command('showFileBlame', source);
+    async function hovers(line, uri = file) {
+      const values = await vscode.commands.executeCommand('vscode.executeHoverProvider',uri,new vscode.Position(line,2));
       return values.flatMap(v=>v.contents).map(c=>c.value || c).join(' ').replaceAll('&nbsp;', ' ');
     }
     await waitFor(async()=> (await hovers(0)).includes('feat: add sample file'), 'original attribution');
     assert.match(await hovers(0), /gitlume\.blameLink/);
+    editor.selection = new vscode.Selection(0,0,2,3);
+    await command('blameDiff', source);
+    const active = () => vscode.window.tabGroups.activeTabGroup.activeTab;
+    await waitFor(()=>active()?.input instanceof vscode.TabInputTextDiff, 'line number menu diff');
+    assert.ok(active().input.modified.path.includes(process.env.GITLUME_ORIGIN.slice(0,8)));
+    await vscode.window.tabGroups.close(active());
+    const secondFile = vscode.Uri.joinPath(secondRoot,'src/view.ts');
+    await vscode.window.showTextDocument(secondFile, {preview:false});
+    assert.doesNotMatch(await hovers(0, secondFile), /gitlume\.blameLink/);
+    await vscode.window.showTextDocument(doc, {preview:false});
+    await waitFor(async()=> (await hovers(0)).includes('gitlume.blameLink'), 'blame after switching files');
+    await vscode.window.showTextDocument(doc, {viewColumn:vscode.ViewColumn.Beside,preview:false});
+    await waitFor(()=>vscode.window.visibleTextEditors.filter(e=>e.document === doc).length === 2, 'split editor');
+    await command('hideFileBlame', source);
+    assert.doesNotMatch(await hovers(0), /gitlume\.blameLink/);
+    await command('toggleFileBlame');
+    await waitFor(async()=> (await hovers(0)).includes('gitlume.blameLink'), 'blame in split editor');
+    await vscode.window.tabGroups.close(active());
+    await vscode.window.showTextDocument(doc, {preview:false});
+    await waitFor(async()=> (await hovers(0)).includes('gitlume.blameLink'), 'remaining editor');
+    await vscode.window.tabGroups.close(active());
+    await vscode.window.showTextDocument(file, {preview:false});
+    await delay(400);
+    assert.doesNotMatch(await hovers(0), /gitlume\.blameLink/);
+    await command('showFileBlame', source);
+    await waitFor(async()=> (await hovers(0)).includes('gitlume.blameLink'), 'blame after reopening');
+    report('Line menu uses the clicked line, file toggles survive tab switches and follow split editors');
     async function follow(text) {
       const links = [...(await hovers(0)).matchAll(/\[([^\]]+)\]\((command:gitlume\.blameLink\?[^)]+)\)/g)];
       const link = links.find(([, label]) => label.includes(text));
@@ -74,9 +102,8 @@ exports.run = async function() {
       const args = JSON.parse(decodeURIComponent(vscode.Uri.parse(link[2]).query));
       await vscode.commands.executeCommand('gitlume.blameLink', ...args);
     }
-    const active = () => vscode.window.tabGroups.activeTabGroup.activeTab;
     const back = async () => {
-      await vscode.window.showTextDocument(doc, { preview:false });
+      await vscode.window.showTextDocument(file, { preview:false });
       await waitFor(async()=> (await hovers(0)).includes('gitlume.blameLink'), 'restored blame');
     };
     await follow('查看提交');

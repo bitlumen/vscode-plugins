@@ -4,7 +4,8 @@ import { type Source, chooseScope, contextFor, report } from './git/repositories
 import { UserError } from './git/client';
 import { logPage } from './git/history';
 import { HistoryPanels } from './history/panel';
-import { BlameController } from './blame/controller';
+import { BlameController, type LineContext } from './blame/controller';
+import { chooseOptions } from './blame/options';
 import { CommitWorkflow } from './commit/workflow';
 import { AIController } from './ai/controller';
 
@@ -40,7 +41,16 @@ export function activate(context: vscode.ExtensionContext): void {
   register('commit', async (source?: Source) => workflow.submit(await contextFor(source), false));
   register('commitAndPush', async (source?: Source) => workflow.submit(await contextFor(source), true));
   register('push', async (source?: Source) => workflow.push(await contextFor(source)));
-  register('toggleFileBlame', () => blame.toggleFile());
+  register('toggleFileBlame', (target?: LineContext) => blame.toggleFile(target));
+  register('showFileBlame', (target: LineContext) => blame.toggleFile(target, true));
+  register('hideFileBlame', (target: LineContext) => blame.toggleFile(target, false));
+  register('blameOptions', chooseOptions);
+  const lineCommands = {
+    blameDiff: 'diff', blameDetails: 'detail', blameGraph: 'graph', blameCopy: 'copy', blameHistory: 'history',
+  } as const;
+  for (const [command, action] of Object.entries(lineCommands)) {
+    register(command, (target: LineContext) => blame.lineAction(target, action));
+  }
   register('toggleLineBlame', () => blame.toggleLine());
   register('lineHistory', () => blame.locate(false));
   register('lineGraph', () => blame.locate(true));

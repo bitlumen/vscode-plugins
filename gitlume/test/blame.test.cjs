@@ -3,6 +3,32 @@ const assert = require('node:assert/strict');
 const { blame, label, requiredRanges } = require('../out/blame/model');
 const { fixture } = require('./repository.cjs');
 
+test('整文件归属默认日期和作者，支持独立字段、相对时间和按作者或时间着色', () => {
+  const { background, displaySettings } = require('../out/blame/model');
+  const value = {id:'abc0123'.repeat(6), time:new Date(2025, 0, 2, 12).getTime(), author:'甲', subject:'说明'};
+  const now = value.time + 120000;
+  assert.equal(label(value, true), '2025/01/02  甲');
+  const fmt = (fields, dateFormat, color) => displaySettings(fields, dateFormat, color);
+  assert.equal(label(value, true, fmt(['date','commit'],'dash')), '2025-01-02  abc0123');
+  assert.equal(label(value, true, fmt(['date'],'relative'), now), '2分钟前');
+  assert.equal(label(value, true, fmt(['author'])), '甲');
+  assert.equal(label(value, true, fmt([], 'bad')), '2025/01/02  甲');
+  assert.equal(background(value,'off',now), undefined);
+  assert.equal(background(value,'author',now), background({...value, time:1},'author',now));
+  assert.notEqual(background(value,'time',now), background({...value,time:1},'time',now));
+  assert.equal(background({author:'未提交'},'time',now), undefined);
+});
+
+test('整个文件只从行号菜单切换，保留原有命令和当前行入口', () => {
+  const { commands, menus } = require('../package.json').contributes;
+  assert.ok(commands.some(c => c.command === 'gitlume.toggleFileBlame'));
+  assert.ok(!menus['editor/title'].some(c => c.command === 'gitlume.toggleFileBlame'));
+  assert.ok(menus['editor/title'].some(c => c.command === 'gitlume.toggleLineBlame'));
+  const line = menus['editor/lineNumber/context'];
+  assert.equal(line.filter(c=>c.when.includes('editorLineNumber in gitlume.committedLines')).length, 5);
+  for (const c of line) assert.ok(commands.some(entry => entry.command === c.command));
+});
+
 function watchedFile(t, git, file, text, head) {
   const { readFileSync } = require('node:fs');
   const { createRequire } = require('node:module');
@@ -18,7 +44,8 @@ function watchedFile(t, git, file, text, head) {
   const load = createRequire(modulePath);
   const exports = {};
   const modules = {
-    vscode: {}, './hover': {}, '../git/repositories': { contextFor: async () => ({ git, repo: { state } }) },
+    vscode: { window: {} }, './hover': {}, './options': {},
+    '../git/repositories': { contextFor: async () => ({ git, repo: { state } }) },
   };
   compileFunction(readFileSync(modulePath, 'utf8'), ['exports', 'require'], { filename: modulePath })(
     exports, name => modules[name] ?? load(name));
