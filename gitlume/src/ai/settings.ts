@@ -9,9 +9,19 @@ function user<T>(key: string, fallback: T): T {
   return setting?.globalValue ?? setting?.defaultValue ?? fallback;
 }
 
+// Use the same defaults that the Settings editor displays on reset.
+function messageText(key: 'prompt' | 'template'): string {
+  const setting = vscode.workspace.getConfiguration('gitlume').inspect<string>('ai.' + key);
+  const custom = setting?.globalValue;
+  if (typeof custom === 'string' && custom.trim()) return custom;
+  const builtIn = setting?.defaultValue;
+  if (typeof builtIn === 'string' && builtIn.trim()) return builtIn;
+  throw new UserError(`无法读取 gitlume.ai.${key} 的默认内容，请检查扩展安装。`);
+}
+
 export function preferences(): Preferences {
   return {
-    language: user('language', '简体中文'), prompt: user('prompt', ''), template: user('template', ''),
+    language: user('language', '简体中文'), prompt: messageText('prompt'), template: messageText('template'),
     ticket: user('includeTicket', false), maxChars: Math.min(150_000, Math.max(500, user('maxInputChars', 24000))),
     excludes: user('exclude', []), timeout: 1000 * Math.min(300, Math.max(5, user('timeoutSeconds', 60))),
     localOnly: user('localOnly', false),

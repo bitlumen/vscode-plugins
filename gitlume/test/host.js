@@ -35,6 +35,10 @@ exports.run = async function() {
       report('Loaded packaged extension');
     }
     await extension.activate();
+    for (const key of ['ai.prompt', 'ai.template']) {
+      assert.equal(vscode.workspace.getConfiguration('gitlume').inspect(key).defaultValue,
+        extension.packageJSON.contributes.configuration.properties['gitlume.' + key].default);
+    }
     const commands = await vscode.commands.getCommands(true);
     for(const entry of extension.packageJSON.contributes.commands) assert.ok(commands.includes(entry.command),entry.command);
     report('VS Code ' + vscode.version + ', registered commands: ' + extension.packageJSON.contributes.commands.length);
