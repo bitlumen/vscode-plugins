@@ -1,14 +1,16 @@
 import * as vscode from 'vscode';
 import { relative } from 'node:path';
 import { Cancelled, UserError, gitPath } from '../git/client';
-import { contextFor, type Context, report } from '../git/repositories';
+import { contextFor, ensureOpen, type Context, report } from '../git/repositories';
 import type { HistoryPanels } from '../history/panel';
+import { attributionHover, matchesDocument, CommitMessages, actions, type BlameAction } from './hover';
 import { type Attribution, type LineRange, blame, label, requiredRanges } from './model';
 
 type Cache = { file: string; version: number; head?: string; ctx: Context; ranges: LineRange[]; lines: Map<number, Attribution> };
 type Watch = {
   whole: boolean; cache?: Cache; timer?: NodeJS.Timeout; task?: AbortController;
   repository?: vscode.Disposable;
+  messages?: CommitMessages;
 };
 
 function current(editor: vscode.TextEditor | undefined): vscode.TextEditor {
@@ -23,6 +25,7 @@ function staged(ctx: Context, file: vscode.Uri): boolean {
 }
 
 export class BlameController implements vscode.Disposable {
+  private readonly wholeFiles = new Set<vscode.TextDocument>();
   private readonly watchers = new Map<vscode.TextEditor, Watch>();
   private readonly subscriptions: vscode.Disposable[] = [];
   private readonly inline = vscode.window.createTextEditorDecorationType({
@@ -48,6 +51,12 @@ export class BlameController implements vscode.Disposable {
         const watch = this.watchers.get(event.textEditor);
         if (watch?.whole && event.textEditor.document.lineCount > 3000) this.schedule(event.textEditor, watch, 90);
       }),
+      vscode.workspace.onDidCloseTextDocument(doc => {
+        this.wholeFiles.delete(doc);
+        for (const [editor, watch] of this.watchers) {
+          if (editor.document === doc) this.remove(editor, watch);
+        }
+      }),
       vscode.workspace.onDidChangeTextDocument(event => {
         if (!event.contentChanges.length) return;
         for (const [editor, watch] of this.watchers) {
@@ -61,13 +70,17 @@ export class BlameController implements vscode.Disposable {
         }
       }),
       vscode.languages.registerHoverProvider({ scheme: 'file' }, {
-        provideHover: (document, position) => this.hover(document, position),
+        provideHover: (doc, position, token) => this.hover(doc, position.line, token),
       }),
-      vscode.commands.registerCommand('gitlume.blameLink', (uri, version, line, id, graph) => {
-        const editor = vscode.window.visibleTextEditors.find(e => e.document.uri.toString() === uri);
-        const cached = editor && this.watchers.get(editor)?.cache;
-        if (!editor || !cached || !id || editor.document.version !== version || cached.lines.get(line)?.id !== id) return;
-        try { this.open(cached, id, graph === true); } catch (error) { report(error); }
+      vscode.commands.registerCommand('gitlume.blameLink', async (handle, version, line, id, action) => {
+        try {
+          const editor = this.editors().find(e => matchesDocument(e.document, handle) && this.watchers.has(e));
+          if (!editor || editor.document.version !== version || !Number.isInteger(line) ||
+              line < 0 || line >= editor.document.lineCount || typeof id !== 'string' || !id || !actions.includes(action)) {
+            throw new UserError('归属链接已过期，请重新悬停后操作。');
+          }
+          await this.act(editor, line, action, id);
+        } catch (error) { report(error); }
       }),
     );
     this.sync();
@@ -89,63 +102,91 @@ export class BlameController implements vscode.Disposable {
     vscode.window.setStatusBarMessage(this.lineOverride ? 'GitLume · 当前行归属已开启' : 'GitLume · 当前行归属已关闭', 2500);
   }
 
+  private editors(): vscode.TextEditor[] {
+    const active = vscode.window.activeTextEditor;
+    const others = vscode.window.visibleTextEditors.filter(e => e !== active);
+    return active ? [active, ...others] : others;
+  }
+
   async toggleFile(): Promise<void> {
     const editor = current(vscode.window.activeTextEditor);
-    const watch = this.watch(editor);
-    watch.whole = !watch.whole;
-    this.clear(editor);
-    if (watch.whole) {
-      try {
-        await this.render(editor, watch);
-      } catch (error) {
-        if (!(error instanceof Cancelled)) {
-          watch.whole = false;
-          this.sync();
-        }
-        throw error;
+    const doc = editor.document;
+    if (this.wholeFiles.delete(doc)) {
+      this.sync();
+      return;
+    }
+    this.wholeFiles.add(doc);
+    this.sync();
+    try {
+      await this.render(editor, this.watch(editor));
+    } catch (error) {
+      if (!(error instanceof Cancelled)) {
+        this.wholeFiles.delete(doc);
+        this.sync();
       }
-    } else this.sync();
+      throw error;
+    }
   }
 
   async locate(graph: boolean): Promise<void> {
     const editor = current(vscode.window.activeTextEditor);
+    await this.act(editor, editor.selection.active.line, graph ? 'graph' : 'history');
+  }
+
+  private async act(editor: vscode.TextEditor, line: number, action: BlameAction, expected?: string): Promise<void> {
     const watch = this.watch(editor);
-    const index = editor.selection.active.line;
+    const expired = () => new UserError('此行的代码归属已改变，请重新核对后操作。');
     try {
-      const data = await this.read(editor, watch, true);
-      const value = data.lines.get(index);
+      const data = await this.read(editor, watch, line);
+      const value = data.lines.get(line);
+      const verify = () => {
+        ensureOpen(data.ctx);
+        if (watch.cache !== data || this.watchers.get(editor) !== watch || data.version !== editor.document.version ||
+            data.head !== data.ctx.repo.state.HEAD?.commit || (expected && value?.id !== expected)) throw expired();
+      };
+      verify();
       if (!value?.id) throw new UserError('此行尚未提交，没有可定位的提交记录。');
-      this.open(data, value.id, graph);
+      switch (action) {
+        case 'history':
+          this.panels.open(data.ctx, { directory: false, path: data.file }, value.id);
+          break;
+        case 'detail':
+        case 'graph':
+          this.panels.open(data.ctx, undefined, value.id);
+          break;
+        case 'copy':
+          await vscode.env.clipboard.writeText(value.id);
+          vscode.window.setStatusBarMessage('GitLume · 已复制提交 ID', 2500);
+          break;
+        case 'diff':
+          await this.panels.diff(data.ctx, value.id, value.file ?? data.file, verify);
+          break;
+      }
+    } catch (error) {
+      if (error instanceof Cancelled) throw expired();
+      throw error;
     } finally {
       this.sync();
     }
   }
 
-  private open(cache: Cache, id: string, graph: boolean): void {
-    this.panels.open(cache.ctx, graph ? undefined : { directory: false, path: cache.file }, id,
-      graph ? cache.file : undefined);
-  }
-
-  private hover(document: vscode.TextDocument, pos: vscode.Position): vscode.Hover | undefined {
-    const editor = vscode.window.visibleTextEditors.find(e => e.document === document && this.watchers.has(e));
-    if (!editor) return;
-    const watch = this.watchers.get(editor)!;
-    if (!watch.whole && pos.line !== editor.selection.active.line) return;
-    const data = watch.cache;
-    if (!data || data.version !== document.version) return;
-    const value = data.lines.get(pos.line);
-    if (!value) return;
-    const md = new vscode.MarkdownString();
-    md.appendText(value.subject);
-    if (value.id) {
-      md.isTrusted = { enabledCommands: ['gitlume.blameLink'] };
-      md.appendMarkdown('\n\n');
-      md.appendText(`${value.author} · ${new Date(value.time ?? 0).toLocaleString()}`);
-      const link = (graph: boolean) => 'command:gitlume.blameLink?' + encodeURIComponent(
-        JSON.stringify([document.uri.toString(), document.version, pos.line, value.id, graph]));
-      md.appendMarkdown(`\n\n[${value.id.slice(0, 10)} · 查看提交](${link(false)})　[在提交图中定位](${link(true)})`);
+  private async hover(doc: vscode.TextDocument, line: number, token: vscode.CancellationToken): Promise<vscode.Hover | undefined> {
+    for (const editor of this.editors()) {
+      if (editor.document !== doc) continue;
+      const watch = this.watchers.get(editor);
+      if (!watch || (!watch.whole && line !== editor.selection.active.line)) continue;
+      const data = watch.cache;
+      const value = data?.lines.get(line);
+      if (!data || !value || data.version !== doc.version || data.head !== data.ctx.repo.state.HEAD?.commit) continue;
+      let message = value.subject;
+      if (value.id) {
+        watch.messages ??= new CommitMessages();
+        try { message = await watch.messages.read(data.ctx.git, value.id); }
+        catch { message += '\n\n无法读取完整提交说明，已显示摘要。'; }
+      }
+      if (token.isCancellationRequested || this.watchers.get(editor)?.cache !== data || data.version !== doc.version) return;
+      return attributionHover(doc, line, value, message);
     }
-    return new vscode.Hover(md, document.lineAt(pos.line).range);
   }
 
   private clear(editor: vscode.TextEditor): void {
@@ -171,11 +212,17 @@ export class BlameController implements vscode.Disposable {
     const visible = vscode.window.visibleTextEditors;
     const active = vscode.window.activeTextEditor;
     for (const [editor, watch] of this.watchers) {
-      if (!visible.includes(editor) || (!watch.whole && !(this.enabled() && editor === active))) this.remove(editor, watch);
+      if (!visible.includes(editor) || watch.whole !== this.wholeFiles.has(editor.document) ||
+          (!watch.whole && !(this.enabled() && editor === active))) this.remove(editor, watch);
     }
-    if (this.enabled() && active?.document.uri.scheme === 'file') {
-      const watch = this.watch(active);
-      if (!watch.whole) this.schedule(active, watch, 60);
+    for (const editor of visible) {
+      if (editor.document.uri.scheme !== 'file') continue;
+      const whole = this.wholeFiles.has(editor.document);
+      if (!whole && !(this.enabled() && editor === active)) continue;
+      const previous = this.watchers.get(editor);
+      const watch = this.watch(editor);
+      watch.whole = whole;
+      if (!previous || !whole) this.schedule(editor, watch, 60);
     }
   }
 
@@ -189,13 +236,13 @@ export class BlameController implements vscode.Disposable {
     }, delay);
   }
 
-  private async read(editor: vscode.TextEditor, watch: Watch, single = false): Promise<Cache> {
+  private async read(editor: vscode.TextEditor, watch: Watch, line?: number): Promise<Cache> {
     clearTimeout(watch.timer);
     const doc = editor.document;
     const version = doc.version;
-    const cursor = editor.selection.active.line;
+    const cursor = line ?? editor.selection.active.line;
     const visible = editor.visibleRanges.map(r => ({ start: r.start.line, end: r.end.line }));
-    const whole = watch.whole && !single;
+    const whole = watch.whole && line === undefined;
     const cached = watch.cache;
     const needed = whole && visible.length ? visible : [{ start: cursor, end: cursor }];
     if (cached && cached.version === version && cached.head === cached.ctx.repo.state.HEAD?.commit &&
@@ -238,6 +285,7 @@ export class BlameController implements vscode.Disposable {
 
   dispose(): void {
     for (const [editor, watch] of this.watchers) this.remove(editor, watch);
+    this.wholeFiles.clear();
     this.subscriptions.forEach(sub => sub.dispose());
   }
 }

@@ -65,7 +65,8 @@ export class HistoryDocuments implements vscode.TextDocumentContentProvider, vsc
   }
 
   async open(git: Git, change: Change, base: string, id: string, action: 'view' | 'diff' | 'work',
-    workingPath?: string, signal?: AbortSignal): Promise<void> {
+    options: { workingPath?: string; signal?: AbortSignal; verify?: () => void }): Promise<void> {
+    const { workingPath, signal, verify } = options;
     const file = changePath(change);
     if (action === 'view') {
       const entry = change.after ?? change.before!;
@@ -82,6 +83,7 @@ export class HistoryDocuments implements vscode.TextDocumentContentProvider, vsc
       work ? this.current(git, workingPath ?? file, signal) : this.side(git, id, file, change.after, signal),
     ]);
     checkAbort(signal);
+    verify?.();
     const reason = a.info.reason || b.info.reason;
     if (reason) {
       void vscode.window.showInformationMessage(`${file} · ${change.status} · ${reason} · ${a.info.size} B → ${b.info.size} B`);

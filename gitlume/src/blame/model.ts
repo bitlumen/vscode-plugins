@@ -3,11 +3,20 @@ import { entryAt } from '../git/history';
 
 export interface Attribution {
   id?: string;
+  file?: string;
   author: string;
   time?: number;
   subject: string;
 }
 const uncommitted: Attribution = { author: '未提交', subject: '此行尚未提交' };
+
+// core.quotepath=false keeps UTF-8 intact. Git still C-quotes special characters.
+function originalPath(value: string): string {
+  if (!value.startsWith('"')) return value;
+  const escapes: Record<string, string> = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' };
+  return value.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_, code: string) =>
+    code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : escapes[code] ?? code);
+}
 
 export function parseBlame(data: string): Map<number, Attribution> {
   const result = new Map<number, Attribution>();
@@ -23,7 +32,7 @@ export function parseBlame(data: string): Map<number, Attribution> {
     }
     if (!current) continue;
     if (part.startsWith('\t')) {
-      const id = current.id;
+      const id = current.id && current.id + '/' + current.file;
       if (id && !byId.has(id)) byId.set(id, current);
       result.set(line, id ? byId.get(id)! : uncommitted);
       current = undefined;
@@ -31,6 +40,7 @@ export function parseBlame(data: string): Map<number, Attribution> {
       if (part.startsWith('author ')) current.author = part.slice(7);
       else if (part.startsWith('author-time ')) current.time = Number(part.slice(12)) * 1000;
       else if (part.startsWith('summary ')) current.subject = part.slice(8);
+      else if (part.startsWith('filename ')) current.file = originalPath(part.slice(9));
     }
   }
   return result;

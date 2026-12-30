@@ -18,7 +18,7 @@ function watchedFile(t, git, file, text, head) {
   const load = createRequire(modulePath);
   const exports = {};
   const modules = {
-    vscode: {}, '../git/repositories': { contextFor: async () => ({ git, repo: { state } }) },
+    vscode: {}, './hover': {}, '../git/repositories': { contextFor: async () => ({ git, repo: { state } }) },
   };
   compileFunction(readFileSync(modulePath, 'utf8'), ['exports', 'require'], { filename: modulePath })(
     exports, name => modules[name] ?? load(name));
@@ -82,6 +82,18 @@ test('折叠大文件按区间查询并缓存，打开隐藏区时补查，不�
   const middle = await file.read();
   assert.equal(middle.lines.size, 171);
   assert.equal(middle.lines.get(90000).id, first);
+});
+
+test('归属保留提交时的路径，跨目录改名后仍能对比原文件', async t => {
+  const { git, run, write, commit } = fixture(t);
+  const old = '中文 [x] #%.ts';
+  write(old, 'line\n');
+  const original = commit('original');
+  run('mv', old, 'new.ts');
+  commit('rename');
+  const data = await blame(git, 'new.ts', 'line\n', { start: 0, end: 0 });
+  assert.equal(data.get(0).id, original);
+  assert.equal(data.get(0).file, old);
 });
 
 test('未保存插入行有独立标记，历史行随文本向下移动，切片保持绝对行号', async t => {

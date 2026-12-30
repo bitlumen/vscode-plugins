@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Cancelled, UserError, checkAbort, checkPath } from '../git/client';
-import { currentPath, fileScopeAt } from '../git/history';
+import { currentPath, detail, fileScopeAt } from '../git/history';
 import { ensureOpen, keyOf, report, type Context } from '../git/repositories';
 import { changePath, touches, type Row, type Scope } from '../git/types';
 import { HistoryDocuments } from './documents';
@@ -20,6 +20,15 @@ export class HistoryPanels implements vscode.Disposable {
   }
 
   get changeView() { return this.mode; }
+
+  async diff(ctx: Context, id: string, originalFile: string, verify: () => void): Promise<void> {
+    const result = await detail(ctx.git, id);
+    verify();
+    // Match the path from blame at this commit, not the current worktree path.
+    const change = result.changes.find(item => item.after?.path === originalFile);
+    if (!change) throw new UserError('此文件相对第一父提交没有差异，请在提交详情中选择其他父提交。');
+    await this.documents.open(ctx.git, change, result.base, id, 'diff', { verify });
+  }
 
   async setChangeView(mode: 'tree' | 'list'): Promise<void> {
     if (mode !== 'tree' && mode !== 'list') return;
@@ -119,10 +128,10 @@ class HistoryPanel implements vscode.Disposable {
   reveal(target?: string, highlight?: string): void {
     this.panel.reveal();
     this.target = target;
-    const changed = highlight !== undefined && highlight !== this.highlight;
-    if (highlight !== undefined) this.highlight = highlight;
+    const changed = !!target && highlight !== this.highlight;
+    if (target) this.highlight = highlight;
     if (!this.started) return;
-    if (changed || (target && this.stale)) void this.load('reset', '', target).catch(report);
+    if (changed || (target && (this.stale || this.timeline?.ref))) void this.load('reset', '', target).catch(report);
     else if (target) void this.load('locate', undefined, target).catch(report);
   }
 
@@ -139,6 +148,7 @@ class HistoryPanel implements vscode.Disposable {
     const configured = vscode.workspace.getConfiguration('gitlume').get('pageSize', 150);
     const size = Number.isInteger(configured) ? Math.max(3, Math.min(500, configured)) : 150;
     this.post({ type: 'busy', loading: true, locating: !!target });
+    const external = typeof target === 'string';
     try {
       // Resolving a typed prefix belongs to the same cancellable query as the history walk.
       if (typeof target === 'object') {
@@ -178,7 +188,7 @@ class HistoryPanel implements vscode.Disposable {
       else postPage(await list.page(size, signal));
       if (target) {
         checkAbort(signal);
-        if (list.rows.has(target)) this.post({ type: 'focus', id: target });
+        if (list.rows.has(target)) this.post({ type: 'focus', id: target, external });
         else this.post({ type: 'notice', message: '当前范围内没有该提交。', target: list.ref ? target : undefined });
       }
     } finally {
@@ -264,7 +274,8 @@ class HistoryPanel implements vscode.Disposable {
         } else if (['view', 'diff', 'work'].includes(msg.action)) {
           const work = msg.action === 'work' ? await currentPath(this.ctx.git, item.id,
             this.scope?.revision ? file : scopePath ?? file, this.lifetime.signal) : undefined;
-          await this.documents.open(this.ctx.git, change, current.base, item.id, msg.action, work, this.lifetime.signal);
+          await this.documents.open(this.ctx.git, change, current.base, item.id, msg.action,
+            { workingPath: work, signal: this.lifetime.signal });
         }
         break;
       }

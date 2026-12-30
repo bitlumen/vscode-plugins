@@ -58,7 +58,7 @@ exports.run = async function() {
     report('SCM commands target the selected repository in a multi-root workspace');
     const file = vscode.Uri.joinPath(root,'src/view.ts');
     const doc = await vscode.workspace.openTextDocument(file);
-    const editor = await vscode.window.showTextDocument(doc, {preview:false});
+    await vscode.window.showTextDocument(doc, {preview:false});
     await command('toggleFileBlame');
     async function hovers(line) {
       const values = await vscode.commands.executeCommand('vscode.executeHoverProvider',file,new vscode.Position(line,2));
@@ -66,8 +66,40 @@ exports.run = async function() {
     }
     await waitFor(async()=> (await hovers(0)).includes('feat: add sample file'), 'original attribution');
     assert.match(await hovers(0), /gitlume\.blameLink/);
-    await editor.edit(edit=>edit.insert(new vscode.Position(0,0),'// unsaved\n'));
+    async function follow(text) {
+      const links = [...(await hovers(0)).matchAll(/\[([^\]]+)\]\((command:gitlume\.blameLink\?[^)]+)\)/g)];
+      const link = links.find(([, label]) => label.includes(text));
+      assert.ok(link, text);
+      // The editor parses the URI, then decodes the command arguments once more.
+      const args = JSON.parse(decodeURIComponent(vscode.Uri.parse(link[2]).query));
+      await vscode.commands.executeCommand('gitlume.blameLink', ...args);
+    }
+    const active = () => vscode.window.tabGroups.activeTabGroup.activeTab;
+    const back = async () => {
+      await vscode.window.showTextDocument(doc, { preview:false });
+      await waitFor(async()=> (await hovers(0)).includes('gitlume.blameLink'), 'restored blame');
+    };
+    await follow('查看提交');
+    await waitFor(()=>active()?.label === 'Git Graph · ' + path.basename(root.fsPath), 'hover commit details');
+    await back();
+    await follow('查看差异');
+    await waitFor(()=>active()?.input instanceof vscode.TabInputTextDiff, 'hover file diff');
+    const { original, modified } = active().input;
+    assert.equal(modified.scheme, 'gitlume-object');
+    assert.ok(modified.path.includes(process.env.GITLUME_ORIGIN.slice(0, 8)));
+    assert.ok(modified.path.endsWith('/src/旧 [a].ts'));
+    assert.equal((await vscode.workspace.openTextDocument(original)).getText(), '');
+    await back();
+    await follow('文件历史');
+    await waitFor(()=>active()?.label === '历史 · view.ts', 'hover history');
+    await back();
+    await follow(process.env.GITLUME_ORIGIN.slice(0, 7));
+    await waitFor(()=>active()?.label === 'Git Graph · ' + path.basename(root.fsPath), 'hover hash');
+    await back();
+    report('Hover commands open the matching graph, initial diff at the pre-rename path and file history');
+    await vscode.window.activeTextEditor.edit(edit=>edit.insert(new vscode.Position(0,0),'// unsaved\n'));
     await waitFor(async()=> (await hovers(0)).includes('尚未提交'), 'new line attribution');
+    assert.doesNotMatch(await hovers(0), /gitlume\.blameLink/);
     assert.match(await hovers(1),/gitlume\.blameLink/);
     report('Editor attribution tracks unsaved text and exposes navigation links');
     await command('toggleFileBlame');

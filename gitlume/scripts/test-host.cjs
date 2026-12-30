@@ -52,6 +52,7 @@ try {
   fs.writeFileSync(workspace, JSON.stringify({ folders: [{ path:repo.root }, { path:second.root }] }));
   repo.write('src/旧 [a].ts', 'const item = 1;\n');
   repo.commit('feat: add sample file');
+  env.GITLUME_ORIGIN = repo.run('rev-parse', 'HEAD');
   repo.run('mv', 'src/旧 [a].ts', 'src/view.ts');
   repo.commit('refactor: rename sample');
   repo.write('src/view.ts', 'const item = 1;\nconst changed = 2;\n');

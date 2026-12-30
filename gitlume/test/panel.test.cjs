@@ -16,7 +16,7 @@ function graph(t, pageSize = 10, singleFile = false, state = new Map()) {
     onDidReceiveMessage(fn) { this.receive = fn; return subscription; },
     postMessage(message) { updates.push(message); },
   };
-  const panel = { webview, onDidDispose(fn) { this.dispose = fn; return subscription; } };
+  const panel = { webview, reveal() {}, onDidDispose(fn) { this.dispose = fn; return subscription; } };
   const vscode = {
     window: { createWebviewPanel: () => panel },
     Uri: { joinPath: (...parts) => parts.join('/') }, ViewColumn: { Active: 1 },
@@ -40,7 +40,8 @@ function graph(t, pageSize = 10, singleFile = false, state = new Map()) {
     root: 'repo', head: async () => ids[0], branch: async () => 'main',
     async raw([command], { onChunk }) {
       assert.equal(command, 'log');
-      onChunk(Buffer.from(ids.map(id => [id, '', 'author', '1', 'subject', 'M', 'a.txt', ''].join('\0')).join('')));
+      const status = singleFile ? ['M', 'a.txt'] : [];
+      onChunk(Buffer.from(ids.map(id => [id, '', 'author', '1', 'subject', ...status, ''].join('\0')).join('')));
     },
     async text([command], { signal }) {
       if (command === 'for-each-ref') return '';
@@ -53,8 +54,18 @@ function graph(t, pageSize = 10, singleFile = false, state = new Map()) {
   const repo = { state: { onDidChange: () => subscription } };
   panels.open({ api, repo, git }, singleFile ? { path: 'a.txt', directory: false, revision: ids[0] } : undefined);
   const send = message => { webview.receive(message); return setImmediate(); };
-  return { send, pending, updates, ids };
+  return { send, pending, updates, ids, reveal: id => panels.open({ api, repo, git }, undefined, id) };
 }
+
+test('从归属卡片跳转时解除原有分支限制并选中目标', async t => {
+  const { send, updates, ids, reveal } = graph(t);
+  await send({ type:'ready' });
+  await send({ type:'branch', ref:'HEAD' });
+  reveal(ids[1]);
+  await setImmediate();
+  assert.equal(updates.filter(msg=>msg.type === 'init').at(-1).info.ref, '');
+  assert.deepEqual(updates.find(msg=>msg.type === 'focus'), { type:'focus', id:ids[1], external:true });
+});
 
 test('切换变更文件视图只保存合法偏好，不重新查询历史，其他面板读取同一偏好', async t => {
   const state = new Map();
