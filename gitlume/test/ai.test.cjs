@@ -48,6 +48,57 @@ function loadPreferences(personal) {
   return exports.preferences;
 }
 
+test('提交语言使用个人设置中的下拉选项，选择预设或重置后忽略保留的自定义内容', () => {
+  const language = properties['gitlume.ai.language'];
+  const custom = properties['gitlume.ai.customLanguage'];
+  assert.equal(language.default, '简体中文');
+  assert.ok(language.enum?.includes('自定义'));
+  assert.equal(custom.default, '');
+  assert.equal(custom.enum, undefined);
+  for (const setting of [language, custom]) {
+    assert.equal(setting.type, 'string');
+    assert.equal(setting.scope, 'machine');
+  }
+  const personal = { 'ai.customLanguage': '  English (UK)  ' };
+  const read = loadPreferences(personal);
+  assert.equal(read().language, '简体中文');
+  personal['ai.language'] = '自定义';
+  assert.equal(read().language, 'English (UK)');
+  for (const value of ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch']) {
+    assert.ok(language.enum.includes(value));
+    personal['ai.language'] = value;
+    assert.equal(read().language, value);
+  }
+  delete personal['ai.language'];
+  assert.equal(read().language, '简体中文');
+  assert.equal(personal['ai.customLanguage'], '  English (UK)  ');
+});
+
+test('兼容原有语言文本，空白、无效值及未填写的自定义语言回退简体中文', () => {
+  const personal = { 'ai.language': '自定义' };
+  const read = loadPreferences(personal);
+  assert.equal(read().language, '简体中文');
+  for (const blank of ['', ' \t　', ' 自定义 ', 42]) {
+    personal['ai.customLanguage'] = blank;
+    assert.equal(read().language, '简体中文');
+  }
+  personal['ai.customLanguage'] = 'English';
+  for (const value of ['', ' \t　', false]) {
+    personal['ai.language'] = value;
+    assert.equal(read().language, '简体中文');
+  }
+  for (const legacy of ['  Português (Brasil)　', '简体中文，保留英文技术术语', 'custom']) {
+    personal['ai.language'] = legacy;
+    const settings = read();
+    assert.equal(settings.language, legacy.trim());
+    assert.equal(personal['ai.language'], legacy);
+    for (const mode of ['draft', 'auto', 'autoPush', 'split']) {
+      const payload = buildPayload(model, settings, 'main', 'diff', mode);
+      assert.ok(payload.messages[0].content.includes('提交语言为' + legacy.trim() + '。'));
+    }
+  }
+});
+
 test('生成指令和模板可独立自定义，未设置、清空、留白或重置均使用设置页中的默认文本', () => {
   const prompt = properties['gitlume.ai.prompt'];
   const template = properties['gitlume.ai.template'];
@@ -101,6 +152,13 @@ test('生成指令和模板可独立自定义，未设置、清空、留白或�
   check(prompt.default, template.default);
 });
 
+function previewRequest(data) {
+  const page = previewHtml(data, 'test');
+  const [system, diff, full] = Array.from(page.matchAll(/<pre>([\s\S]*?)<\/pre>/g), ([, text]) =>
+    text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+  return { system, diff, request: JSON.parse(full) };
+}
+
 test('拆分预览和本机模型收到同一份完整请求，每组应用模板且只请求 JSON', async t => {
   const groups = [{message:'feat: 示例', files:[0]}, {message:'docs: 说明', files:[1]}];
   let received;
@@ -112,12 +170,13 @@ test('拆分预览和本机模型收到同一份完整请求，每组应用模�
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({groups}) } }] }));
   });
   const reviewed = { diff: '[0]\n+示例 <a>\n[1]\n+文档 & 注释\n', included:[0,1], skipped:[] };
-  const payload = buildPayload(model, loadPreferences({})(), 'main', reviewed.diff, 'split');
-  const page = previewHtml({ root:'sample', url, mode:'split', total:2, reviewed, payload }, 'test');
-  const [system, diff, full] = Array.from(page.matchAll(/<pre>([\s\S]*?)<\/pre>/g), ([, text]) =>
-    text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+  const read = loadPreferences({ 'ai.language': '自定义', 'ai.customLanguage': '  简体中文，保留英文技术术语  ' });
+  const payload = buildPayload(model, read(), 'main', reviewed.diff, 'split');
+  const { system, diff, request } = previewRequest({ root:'sample', url, mode:'split', total:2, reviewed, payload });
   const reply = await complete(url, undefined, payload, 5000, new AbortController().signal);
-  assert.deepEqual(JSON.parse(full), received);
+  assert.deepEqual(request, received);
+  assert.match(system, /提交语言为简体中文，保留英文技术术语。/);
+  assert.doesNotMatch(system, /提交语言为自定义/);
   assert.equal(system, received.messages[0].content);
   assert.equal(diff, received.messages[1].content);
   assert.ok(system.startsWith(properties['gitlume.ai.prompt'].default));
@@ -182,7 +241,11 @@ test('只发送审核后的暂存差异，排除未暂存内容、环境变量�
   run('add','-f','.');
   write('code.ts','unstaged-only\n');
   const state = await staged(git);
-  const reviewed = await reviewDiff(git,state,prefs,false);
+  const settings = loadPreferences({
+    'ai.language': 'Deutsch', 'ai.customLanguage': 'British English',
+    'ai.exclude': prefs.excludes, 'ai.maxInputChars': prefs.maxChars,
+  })();
+  const reviewed = await reviewDiff(git,state,settings,false);
   assert.equal(reviewed.included.length,1);
   assert.equal(reviewed.skipped.length,8);
   let seen;
@@ -193,14 +256,18 @@ test('只发送审核后的暂存差异，排除未暂存内容、环境变量�
     res.setHeader('content-type','application/json');
     res.end(JSON.stringify({choices:[{message:{content:'fix: handle updates'}}]}));
   });
-  const payload = buildPayload(model,prefs,'main',reviewed.diff,'draft');
+  const payload = buildPayload(model,settings,'main',reviewed.diff,'draft');
+  const preview = previewRequest({ root:'sample', url, mode:'draft', total:state.changes.length, reviewed, payload });
   assert.equal(await complete(url,'dummy-test-value',payload,5000,new AbortController().signal),'fix: handle updates');
   assert.equal(seen.path,'/v1/chat/completions');
   assert.equal(seen.auth,'Bearer dummy-test-value');
   assert.deepEqual(seen.body,payload);
+  assert.deepEqual(preview.request,seen.body);
+  assert.match(preview.system,/提交语言为Deutsch。/);
+  assert.doesNotMatch(preview.system,/British English/);
   assert.match(seen.body.messages[1].content,/included/);
   assert.doesNotMatch(JSON.stringify(seen.body),/only|sensitive-test-value|dummy-test-value|\.env|pem|a\.bin/);
-  await assert.rejects(reviewDiff(git,state,prefs,true),/至少两项/);
+  await assert.rejects(reviewDiff(git,state,settings,true),/至少两项/);
 });
 
 test('自定义排除规则无效时停止处理，不将配置错误当作允许发送', async () => {

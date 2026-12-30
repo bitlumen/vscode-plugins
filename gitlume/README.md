@@ -52,9 +52,13 @@ GitLume 只提交确认过的暂存快照，保留未暂存编辑。分支、HEA
 | --- | --- |
 | `gitlume.ai.prompt` | 自定义生成指令。默认依据实际暂存差异归纳变更目的和行为。 |
 | `gitlume.ai.template` | 自定义提交模板，默认使用 Conventional Commits。指令和模板可独立覆盖，清空、仅输入空白或重置可恢复对应默认值。 |
-| `gitlume.ai.language`、`gitlume.ai.includeTicket` | 默认用简体中文，可从分支名提取形如 `APP-123` 的编号。 |
+| `gitlume.ai.language` | 在下拉框中选择提交语言，默认简体中文。可直接选择 `English` 等常用语言，也可选择「自定义」。 |
+| `gitlume.ai.customLanguage` | 仅选择「自定义」时生效。例如填入 `简体中文，保留英文技术术语`。忽略首尾空白，留空或重置时使用简体中文。 |
+| `gitlume.ai.includeTicket` | 从分支名提取形如 `APP-123` 的需求编号。 |
 | `gitlume.ai.localOnly`、`gitlume.ai.exclude` | 限制为回环地址，或追加相对仓库根目录的排除规则，如 `**/private/**`。 |
 | `gitlume.ai.maxInputChars`、`gitlume.ai.timeoutSeconds` | 差异字符上限和请求超时，默认 24,000 字符、60 秒。 |
+
+若 `gitlume.ai.language` 已保存列表外的文本，下拉框可能显示默认值，生成时仍使用已保存的文本。可在发送前预览的「系统指令」中核对实际语言。要恢复简体中文，请重置 `gitlume.ai.language`。
 
 下列模式默认关闭，启用后需主动运行对应命令。
 

@@ -9,6 +9,17 @@ function user<T>(key: string, fallback: T): T {
   return setting?.globalValue ?? setting?.defaultValue ?? fallback;
 }
 
+function commitLanguage(): string {
+  const read = (key: 'language' | 'customLanguage') => {
+    const value = user<unknown>(key, '');
+    return typeof value === 'string' ? value.trim() : '';
+  };
+  // Keep free-form values saved before the language dropdown was introduced.
+  const selected = read('language');
+  const language = selected === '自定义' ? read('customLanguage') : selected;
+  return language && language !== '自定义' ? language : '简体中文';
+}
+
 // Use the same defaults that the Settings editor displays on reset.
 function messageText(key: 'prompt' | 'template'): string {
   const setting = vscode.workspace.getConfiguration('gitlume').inspect<string>('ai.' + key);
@@ -21,7 +32,7 @@ function messageText(key: 'prompt' | 'template'): string {
 
 export function preferences(): Preferences {
   return {
-    language: user('language', '简体中文'), prompt: messageText('prompt'), template: messageText('template'),
+    language: commitLanguage(), prompt: messageText('prompt'), template: messageText('template'),
     ticket: user('includeTicket', false), maxChars: Math.min(150_000, Math.max(500, user('maxInputChars', 24000))),
     excludes: user('exclude', []), timeout: 1000 * Math.min(300, Math.max(5, user('timeoutSeconds', 60))),
     localOnly: user('localOnly', false),
