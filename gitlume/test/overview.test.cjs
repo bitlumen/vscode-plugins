@@ -2,15 +2,19 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { formatOverview, selectRepository } = require('../out/git/overview');
 
-test('仓库行只显示提交图，Changes 仍提供图与 AI 入口', () => {
+test('仓库行保留提交图，更改标题栏只显示 AI 按钮，更多菜单仍能打开提交图', () => {
   const { menus, commands } = require('../package.json').contributes;
   assert.deepEqual(menus['scm/repository'], [
     { command: 'gitlume.openGraph', when: 'scmProvider == git', group: 'inline@10' },
   ]);
   assert.equal(commands.find(c => c.command === 'gitlume.openGraph').icon, '$(git-merge)');
-  for (const name of ['openGraph', 'generateMessage']) {
-    assert.ok(menus['scm/title'].some(item => item.command === 'gitlume.' + name));
-  }
+  assert.equal(commands.find(c => c.command === 'gitlume.generateMessage').icon, '$(sparkle)');
+  assert.deepEqual(menus['scm/title'], [
+    { submenu: 'gitlume.actions', group: 'gitlume@1', when: 'scmProvider == git' },
+    { command: 'gitlume.generateMessage', group: 'navigation@81', when: 'scmProvider == git' },
+  ]);
+  assert.ok(menus['gitlume.actions'].some(item => item.command === 'gitlume.openGraph'));
+  assert.ok(menus['gitlume.actions'].some(item => item.command === 'gitlume.regenerateMessage'));
 });
 
 function repository(path, HEAD) {

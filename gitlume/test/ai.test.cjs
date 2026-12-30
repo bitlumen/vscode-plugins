@@ -57,7 +57,7 @@ test('提交语言使用个人设置中的下拉选项，选择预设或重置�
   assert.equal(custom.enum, undefined);
   for (const setting of [language, custom]) {
     assert.equal(setting.type, 'string');
-    assert.equal(setting.scope, 'machine');
+    assert.equal(setting.scope, 'application');
   }
   const personal = { 'ai.customLanguage': '  English (UK)  ' };
   const read = loadPreferences(personal);
@@ -103,7 +103,7 @@ test('生成指令和模板可独立自定义，未设置、清空、留白或�
   const prompt = properties['gitlume.ai.prompt'];
   const template = properties['gitlume.ai.template'];
   for (const setting of [prompt, template]) {
-    assert.equal(setting.scope, 'machine');
+    assert.equal(setting.scope, 'application');
     assert.equal(setting.editPresentation, 'multilineText');
   }
   assert.match(prompt.default, /^你是一名经验丰富的软件工程师/);

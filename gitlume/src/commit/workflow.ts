@@ -19,7 +19,7 @@ const name = (ctx: Context) => path.basename(ctx.git.root);
 
 export class CommitWorkflow implements vscode.Disposable {
   private readonly queue = new WriteQueue();
-  private readonly drafts = new Map<string, { state: IndexState; sub: vscode.Disposable }>();
+  private readonly drafts = new Map<string, { state: IndexState; generated?: string; sub: vscode.Disposable }>();
 
   dispose(): void {
     for (const entry of this.drafts.values()) entry.sub.dispose();
@@ -32,6 +32,14 @@ export class CommitWorkflow implements vscode.Disposable {
     this.drafts.delete(key);
   }
 
+  isGenerated(ctx: Context, value: string): boolean {
+    const draft = this.drafts.get(keyOf(ctx));
+    if (!draft) return false;
+    // Keep checking the staged snapshot on submit, even after the draft was edited.
+    if (draft.generated !== value) draft.generated = undefined;
+    return draft.generated === value;
+  }
+
   apply(ctx: Context, snapshot: IndexState, message: string): void {
     ensureOpen(ctx);
     this.forget(ctx);
@@ -40,7 +48,7 @@ export class CommitWorkflow implements vscode.Disposable {
     const close = ctx.api.onDidCloseRepository(repo => {
       if (repo.rootUri.toString() === keyOf(ctx)) this.forget(ctx);
     });
-    this.drafts.set(keyOf(ctx), { state: snapshot, sub: vscode.Disposable.from(commit, close) });
+    this.drafts.set(keyOf(ctx), { state: snapshot, generated: message, sub: vscode.Disposable.from(commit, close) });
   }
 
   async stage(ctx: Context, undo: boolean): Promise<void> {

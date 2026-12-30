@@ -4,7 +4,8 @@ const { readFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { compileFunction } = require('node:vm');
 const { secretId } = require('../out/ai/model');
-const { publisher, name } = require('../package.json');
+const { publisher, name, contributes } = require('../package.json');
+const properties = contributes.configuration.properties;
 
 const profile = { name: 'work', baseUrl: 'https://one.example/v1', model: 'first' };
 const other = { ...profile, name: 'other-window' };
@@ -19,7 +20,11 @@ function fixture() {
   };
   const config = {
     list: [profile],
-    inspect: name => ({ globalValue: name === 'ai.profiles' ? config.list : undefined, defaultValue: [] }),
+    inspect: name => ({
+      globalValue: name === 'ai.profiles' ? config.list : config[name],
+      defaultValue: properties['gitlume.' + name].default,
+      workspaceValue: false, workspaceFolderValue: false,
+    }),
     update: (name, value) => { assert.equal(name, 'ai.profiles'); config.list = value; },
   };
   const globalState = {
@@ -47,8 +52,107 @@ function fixture() {
   const models = new exports.Models({ secrets, globalState, extension: { id: `${publisher}.${name}` } });
   const run = (...args) => { steps.push(...args); return models.manage(); };
   const edit = (url = profile.baseUrl) => run(1, 0, profile.name, url, 'second', 'mock-after');
-  return { run, edit, window, secrets, store, config, globalState, commands };
+  return { run, edit, window, secrets, store, config, globalState, commands, models, showPreview: exports.showPreview };
 }
+
+test('激活时仅登记模型名称和变更视图两项持久偏好同步', () => {
+  const filename = require.resolve('../out/extension');
+  const exports = {};
+  const modules = {
+    vscode: { window: { createOutputChannel() {} }, commands: { registerCommand() {} } },
+    './history/panel': { HistoryPanels: class {} },
+    './blame/controller': { BlameController: class {} },
+    './commit/workflow': { CommitWorkflow: class {} },
+    './ai/controller': { AIController: class {} },
+  };
+  compileFunction(readFileSync(filename, 'utf8'), ['exports', 'require'], { filename })(
+    exports, name => modules[name] ?? {},
+  );
+  const registered = [];
+  exports.activate({ subscriptions: [], globalState: { setKeysForSync: keys => registered.push([...keys].sort()) } });
+  assert.deepEqual(registered, [['gitlume.activeProfile', 'gitlume.changeView']]);
+});
+
+test('AI 设置仅限个人配置且可同步，模型配置不提供密钥字段', () => {
+  const expected = ['profiles', 'localOnly', 'language', 'customLanguage', 'prompt', 'template',
+    'includeTicket', 'maxInputChars', 'exclude', 'timeoutSeconds', 'enableAutoCommit', 'enableAutoPush',
+    'enableSplit', 'previewBeforeGenerate'].map(key => 'gitlume.ai.' + key);
+  assert.deepEqual(Object.keys(properties).filter(key => key.startsWith('gitlume.ai.')).sort(), expected.sort());
+  for (const [key, setting] of Object.entries(properties)) {
+    if (key.startsWith('gitlume.ai.')) assert.equal(setting.scope, 'application', key);
+    else assert.equal(setting.scope, undefined, key);
+    assert.notEqual(setting.ignoreSync, true, key);
+  }
+  const profileSchema = properties['gitlume.ai.profiles'].items;
+  assert.deepEqual(Object.keys(profileSchema.properties).sort(), ['baseUrl', 'model', 'name']);
+  assert.equal(profileSchema.additionalProperties, false);
+});
+
+test('仅个人显式关闭预览时普通草稿可一键生成，其他模式始终预览', () => {
+  const { config, showPreview } = fixture();
+  const setting = properties['gitlume.ai.previewBeforeGenerate'];
+  assert.equal(setting.type, 'boolean');
+  assert.equal(setting.default, true);
+  assert.equal(showPreview('draft'), true);
+  for (const value of [true, false, 0, 'false', null, '']) {
+    config['ai.previewBeforeGenerate'] = value;
+    assert.equal(showPreview('draft'), value !== false);
+    for (const mode of ['auto', 'autoPush', 'split']) assert.equal(showPreview(mode), true);
+  }
+  delete config['ai.previewBeforeGenerate'];
+  assert.equal(showPreview('draft'), true);
+});
+
+test('同步的模型选择晚于或早于配置到达时，无法匹配的选择不自动改投其他服务', async () => {
+  const { models, config, globalState, window, store } = fixture();
+  globalState.active = undefined;
+  assert.deepEqual(models.current(), profile);
+  globalState.active = other.name;
+  assert.equal(models.current(), undefined);
+  assert.equal(globalState.active, other.name);
+  config.list = [profile, other];
+  assert.deepEqual(models.current(), other);
+  assert.equal(await models.secret(other), undefined);
+  assert.deepEqual([...store], [[id, 'mock-before']]);
+  config.list = [profile];
+  assert.equal(models.current(), undefined);
+  window.showQuickPick = items => items[0];
+  assert.deepEqual(await models.select(), profile);
+  assert.equal(globalState.active, profile.name);
+});
+
+test('选择模型时配置发生变化，阻止持久化过期选项', async () => {
+  const { models, window, config, globalState } = fixture();
+  config.list = [profile, other];
+  window.showQuickPick = items => {
+    config.list = [profile, { ...other, baseUrl: 'https://two.example/v1' }];
+    return items[1];
+  };
+  await assert.rejects(models.select(), /变化/);
+  assert.equal(globalState.active, profile.name);
+});
+
+test('删除当前模型后不能静默改用唯一剩余的模型，重新选择后方可使用', async () => {
+  const { run, models, window, config } = fixture();
+  config.list = [profile, other];
+  await run(3, 0);
+  assert.deepEqual(config.list, [other]);
+  assert.equal(models.current(), undefined);
+  window.showQuickPick = items => items[0];
+  assert.deepEqual(await models.select(), other);
+  assert.deepEqual(models.current(), other);
+});
+
+test('存储密钥时只将模型参数和所选名称写入可同步设置与状态', async () => {
+  const { edit, config, globalState, store, models } = fixture();
+  await edit();
+  assert.deepEqual(config.list, [{ ...profile, model: 'second' }]);
+  assert.equal(globalState.active, profile.name);
+  assert.deepEqual([...store], [[id, 'mock-after']]);
+  store.clear();
+  assert.equal(await models.secret(models.current()), undefined);
+  assert.deepEqual(models.current(), config.list[0]);
+});
 
 test('管理模型配置中的设置入口使用 GitLume 的扩展标识', async () => {
   const { run, commands } = fixture();

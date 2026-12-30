@@ -46,6 +46,11 @@ export function checkMode(mode: Mode): void {
   if (missing) throw new UserError(`此操作默认关闭。若要使用，请在个人设置中启用 gitlume.ai.${missing}。`);
 }
 
+export function showPreview(mode: Mode): boolean {
+  return mode !== 'draft' ||
+    vscode.workspace.getConfiguration('gitlume').inspect<boolean>('ai.previewBeforeGenerate')?.globalValue !== false;
+}
+
 function profiles(): Profile[] {
   const items = user<Profile[]>('profiles', []);
   if (!Array.isArray(items) || items.some(p => !p || ![p.name, p.model, p.baseUrl].every(v => typeof v === 'string' && v.trim()))) {
@@ -83,7 +88,9 @@ export class Models {
   current(): Profile | undefined {
     const selected = this.context.globalState.get<string>(Models.activeKey);
     const list = profiles();
-    return list.find(p => p.name === selected) ?? (list.length === 1 ? list[0] : undefined);
+    // Settings and extension state can arrive in either order during sync.
+    if (selected === undefined && list.length === 1) return list[0];
+    return list.find(p => p.name === selected);
   }
 
   private async save(list: Profile[], next: Profile[], changes: KeyChange[], active?: string): Promise<void> {
@@ -166,13 +173,26 @@ export class Models {
   async select(): Promise<Profile> {
     const list = profiles();
     if (!list.length) return this.edit();
+    const previous = this.context.globalState.get<string>(Models.activeKey);
     const selected = this.current()?.name;
+    const missing = previous !== undefined && !selected;
     const choice = await vscode.window.showQuickPick([
-      ...list.map(p => ({ label: p.name, description: p.model, detail: p.name === selected ? '当前模型' : '', profile: p })),
+      ...list.map(profile => {
+        let address: string;
+        try { address = endpoint(profile.baseUrl); }
+        catch { address = '地址无效，请编辑模型配置'; }
+        return { label: profile.name, description: profile.model, profile,
+          detail: profile.name === selected ? '当前模型 · ' + address : address };
+      }),
       { label: '$(add) 添加模型配置', description: '', detail: '', profile: undefined },
-    ], { title: '选择提交说明生成模型', matchOnDescription: true });
+    ], { title: missing ? '原模型配置不可用，请重新选择提交说明生成模型' : '选择提交说明生成模型',
+      matchOnDescription: true });
     if (!choice) throw new Cancelled();
     if (!choice.profile) return this.edit();
+    checkProfiles(list);
+    if (this.context.globalState.get(Models.activeKey) !== previous) {
+      throw new UserError('当前模型选择已变化，请重新选择。');
+    }
     await this.context.globalState.update(Models.activeKey, choice.profile.name);
     return choice.profile;
   }
@@ -204,9 +224,11 @@ export class Models {
       { modal: true, detail: profile.name }, '确认');
     if (!yes) return;
     if (remove) {
-      const current = this.current()?.name;
-      await this.save(list, list.filter(item => item.name !== profile.name), [{ id: secretId(profile), before }],
-        current === profile.name ? undefined : current);
+      const next = list.filter(item => item.name !== profile.name);
+      const active = this.context.globalState.get<string>(Models.activeKey);
+      // An empty selection requires an explicit choice even with just one remaining service.
+      const selection = active === profile.name ? (next.length ? '' : undefined) : active;
+      await this.save(list, next, [{ id: secretId(profile), before }], selection);
     } else {
       if (await this.secret(profile) !== before) throw new UserError('密钥已变化，请重新操作。');
       checkProfiles(list);

@@ -9,7 +9,7 @@
     "directory": "gitlume"
   },
   "description": "查看 Git 提交图、文件与目录历史，追溯代码归属，使用自定义 AI 模型编写提交信息。",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "SEE LICENSE IN dist/LICENSE.txt",
   "private": true,
   "engines": {
@@ -210,11 +210,6 @@
       ],
       "scm/title": [
         {
-          "command": "gitlume.openGraph",
-          "when": "scmProvider == git",
-          "group": "navigation@80"
-        },
-        {
           "submenu": "gitlume.actions",
           "group": "gitlume@1",
           "when": "scmProvider == git"
@@ -277,6 +272,11 @@
         }
       ],
       "gitlume.actions": [
+        {
+          "command": "gitlume.openGraph",
+          "when": "scmProvider == git",
+          "group": "gitlume@0"
+        },
         {
           "command": "gitlume.showRepository",
           "when": "scmProvider == git",
@@ -472,9 +472,9 @@
         },
         "gitlume.ai.profiles": {
           "type": "array",
-          "scope": "machine",
+          "scope": "application",
           "default": [],
-          "description": "OpenAI 兼容的模型配置。通过「GitLume: 管理模型配置」添加密钥。请勿将密钥写入设置。",
+          "description": "OpenAI 兼容的模型配置。配置名称、服务地址和模型名可随 VS Code 设置同步。请勿在设置中填写密钥。需要认证时，在每台设备上通过「GitLume: 管理模型配置」添加密钥。",
           "items": {
             "type": "object",
             "required": [
@@ -499,15 +499,21 @@
             }
           }
         },
+        "gitlume.ai.previewBeforeGenerate": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "生成或重新生成提交草稿前预览请求。关闭后，点击生成即将过滤后的暂存差异发送到当前模型服务，并将结果填入可编辑的提交框。过滤可能遗漏敏感信息，请确认服务可信。自动提交、推送和智能拆分仍需预览确认。"
+        },
         "gitlume.ai.localOnly": {
           "type": "boolean",
-          "scope": "machine",
+          "scope": "application",
           "default": false,
           "description": "仅允许连接 localhost、127.0.0.1 或 [::1]。"
         },
         "gitlume.ai.language": {
           "type": "string",
-          "scope": "machine",
+          "scope": "application",
           "order": 1,
           "enum": [
             "简体中文",
@@ -526,34 +532,34 @@
         },
         "gitlume.ai.customLanguage": {
           "type": "string",
-          "scope": "machine",
+          "scope": "application",
           "order": 2,
           "default": "",
           "markdownDescription": "仅在 `#gitlume.ai.language#` 选择「自定义」时生效。例如 `English` 或 `简体中文，保留英文技术术语`。忽略首尾空白，留空或重置时使用简体中文。"
         },
         "gitlume.ai.prompt": {
           "type": "string",
-          "scope": "machine",
+          "scope": "application",
           "default": "你是一名经验丰富的软件工程师，负责根据提供的 Git 暂存差异生成准确、简洁、易于理解的提交信息。\n\n遵循以下原则：\n\n1. 仅依据实际提供的变更内容及明确的上下文生成提交信息，不虚构需求背景、修改原因、测试结果或关联编号。\n2. 理解变更的核心目的和实际效果，优先描述解决了什么问题、增加了什么能力或改变了什么行为。\n3. 根据变更的主要目的确定提交类型。配套的测试、文档和配置调整不应影响主要类型的判断。\n4. 多项相关变更应归纳为一个明确的主题，避免逐个文件罗列修改内容。\n5. 使用自然、准确、简洁的技术语言，避免空泛描述、重复表达和无依据的评价。\n6. 优先使用具体的动作描述，如新增、支持、修复、移除、调整、重构、限制、避免。\n7. 必要时保留准确的技术术语、API 名称、配置项名称和标识符。\n8. 不推断被过滤、截断或未提供的变更内容。\n9. 不在提交信息中包含密钥、凭据、个人信息或本机绝对路径。",
           "description": "设置提交说明的生成原则。留空或重置此设置可使用内置指令，不影响提交模板。",
           "editPresentation": "multilineText"
         },
         "gitlume.ai.template": {
           "type": "string",
-          "scope": "machine",
+          "scope": "application",
           "default": "遵循 Conventional Commits 规范。\n\n标题格式：\n<type>[(<scope>)][!]: <简述>\n\n方括号表示可选部分，尖括号表示占位符，实际输出时不保留这些符号。\n\n提交类型根据变更目的选择：\n\n- feat：新增功能或扩展现有能力\n- fix：修复缺陷或纠正异常行为\n- refactor：调整代码结构，不改变既有功能和行为\n- perf：改善性能或资源使用效率\n- docs：仅修改文档\n- style：仅调整代码格式，不影响运行逻辑\n- test：新增或修改测试\n- build：调整构建系统、打包流程或依赖\n- ci：调整持续集成与自动化交付配置\n- revert：撤销已有提交\n- chore：其他维护性变更\n\n标题要求：\n\n- type 必填，使用小写英文。\n- scope 可选，优先使用明确、简短且稳定的模块名。无法确定时省略。\n- 使用半角冒号，后接一个空格。\n- 简述以动词开头，用一句话概括核心变更。\n- 标题尽量控制在 50 个字符以内，末尾不加句号。\n- 避免使用“更新代码”“优化逻辑”“完善功能”等缺乏具体信息的描述。\n\n正文要求：\n\n- 标题已经完整表达变更时，省略正文。\n- 仅在需要补充重要原因、行为变化、实现约束或影响范围时添加正文。\n- 正文与标题之间保留一个空行。\n- 多项重要变更可以使用短列表，每项表达一个独立要点。\n- 避免重复标题或罗列无关实现细节。\n\n破坏性变更：\n\n- 仅在确认变更会导致既有接口、配置或使用方式不再兼容时标记破坏性变更。\n- 在标题冒号前添加 !，或在页脚使用 BREAKING CHANGE: 说明具体的不兼容影响。\n- 必要时说明迁移方式。\n- 内部重构、私有方法改名和普通缺陷修复不应自动标记为破坏性变更。\n\n页脚按需添加，与前一部分之间保留一个空行。\n\n说明性文字使用指定的提交语言，提交类型、技术标识符、页脚标记和引用编号保留规范格式。",
           "description": "设置提交说明格式。智能拆分时每组使用同一模板。留空或重置此设置可使用内置 Conventional Commits 模板。",
           "editPresentation": "multilineText"
         },
         "gitlume.ai.includeTicket": {
           "type": "boolean",
-          "scope": "machine",
+          "scope": "application",
           "default": false,
           "description": "从分支名提取类似 APP-123 的编号并添加到提示词中。"
         },
         "gitlume.ai.maxInputChars": {
           "type": "integer",
-          "scope": "machine",
+          "scope": "application",
           "default": 24000,
           "description": "过滤后的暂存差异最大字符数。",
           "minimum": 500,
@@ -561,7 +567,7 @@
         },
         "gitlume.ai.exclude": {
           "type": "array",
-          "scope": "machine",
+          "scope": "application",
           "default": [],
           "description": "额外排除的仓库相对路径，使用正斜杠和 glob 通配符，如 **/private/**。规则无效时停止发送。",
           "items": {
@@ -571,7 +577,7 @@
         },
         "gitlume.ai.timeoutSeconds": {
           "type": "integer",
-          "scope": "machine",
+          "scope": "application",
           "default": 60,
           "description": "模型请求超时秒数。",
           "minimum": 5,
@@ -579,19 +585,19 @@
         },
         "gitlume.ai.enableAutoCommit": {
           "type": "boolean",
-          "scope": "machine",
+          "scope": "application",
           "default": false,
           "description": "显示自动提交操作。确认发送后，直接提交所有暂存更改，不再编辑 AI 草稿。"
         },
         "gitlume.ai.enableAutoPush": {
           "type": "boolean",
-          "scope": "machine",
+          "scope": "application",
           "default": false,
           "description": "与自动提交一起启用，提交成功后显示推送目标供确认。"
         },
         "gitlume.ai.enableSplit": {
           "type": "boolean",
-          "scope": "machine",
+          "scope": "application",
           "default": false,
           "description": "允许 AI 按文件建议分组，逐组确认并提交。"
         }

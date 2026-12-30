@@ -10,11 +10,13 @@ import { CommitWorkflow } from './commit/workflow';
 import { AIController } from './ai/controller';
 
 export function activate(context: vscode.ExtensionContext): void {
+  context.globalState.setKeysForSync(['gitlume.activeProfile', 'gitlume.changeView']);
   const output = vscode.window.createOutputChannel('GitLume');
+  let overview: vscode.OutputChannel | undefined;
   const panels = new HistoryPanels(context.extensionUri, context.globalState);
   const blame = new BlameController(panels);
   const workflow = new CommitWorkflow();
-  const ai = new AIController(context, workflow);
+  const ai = new AIController(context, workflow, output);
   context.subscriptions.push(output, panels, blame, ai, workflow);
 
   function register<A extends unknown[]>(name: string, handler: (...args: A) => Promise<void> | void): void {
@@ -56,8 +58,13 @@ export function activate(context: vscode.ExtensionContext): void {
   register('lineGraph', () => blame.locate(true));
   register('showRepository', async (source?: Source) => {
     const { repo } = await contextFor(source);
-    output.replace(formatOverview(repo));
-    output.show(true);
+    // The interactive overview includes local paths. Keep it separate from diagnostics.
+    if (!overview) {
+      overview = vscode.window.createOutputChannel('GitLume · 仓库概览');
+      context.subscriptions.push(overview);
+    }
+    overview.replace(formatOverview(repo));
+    overview.show(true);
   });
   register('showHistory', async (source?: Source) => {
     const { ctx, scope } = await chooseScope(source);

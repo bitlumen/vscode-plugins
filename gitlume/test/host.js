@@ -1,5 +1,6 @@
 const vscode = require('vscode');
 const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -14,6 +15,108 @@ async function waitFor(probe,label) {
     await delay(100);
   }
   throw new Error('Timeout waiting for ' + label);
+}
+
+// Hold each response until the editor or input changes have actually happened.
+async function checkDrafts(repo, other) {
+  const rootUri = repo.rootUri;
+  const requests = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => requests.push({ req, res, body }));
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const update = (key, value) => vscode.workspace.getConfiguration('gitlume.ai')
+    .update(key, value, vscode.ConfigurationTarget.Global);
+  const preview = () => tabs().find(tab => tab.label.includes('发送前预览'));
+  async function start(name = 'generateMessage') {
+    const index = requests.length;
+    const pending = command(name, { rootUri });
+    const { req, res, body } = await waitFor(() => requests[index], name + ' request');
+    assert.equal(preview(), undefined);
+    assert.equal(req.method, 'POST');
+    assert.equal(req.url, '/v1/chat/completions');
+    assert.equal(req.headers.authorization, undefined);
+    const data = JSON.parse(body);
+    assert.equal(data.model, 'mock');
+    assert.match(data.messages[1].content, /const changed = 2/);
+    assert.match(data.messages[1].content, /sample documentation/);
+    assert.doesNotMatch(data.messages[1].content, /const pending|const other/);
+    return async content => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      await pending;
+      assert.equal(other.inputBox.value, 'second draft');
+    };
+  }
+  try {
+    const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1';
+    await update('profiles', [{ name:'test', baseUrl, model:'mock' }]);
+    await update('previewBeforeGenerate', false);
+    const sample = vscode.Uri.joinPath(rootUri, 'sample.md');
+    fs.writeFileSync(sample.fsPath, 'sample documentation\n', { flag:'wx' });
+    await repo.add([sample.fsPath]);
+    await waitFor(() => repo.state.indexChanges.length === 2, 'two staged files');
+    repo.inputBox.value = '';
+    const show = target => vscode.window.showTextDocument(vscode.Uri.joinPath(target.rootUri, 'src/view.ts'));
+    await show(other);
+    const first = await start();
+    await show(repo);
+    await show(other);
+    await first('feat: sample draft');
+    assert.equal(repo.inputBox.value, 'feat: sample draft');
+    assert.equal(vscode.window.activeTextEditor.document.uri.toString(), vscode.Uri.joinPath(other.rootUri, 'src/view.ts').toString());
+    const regenerate = await start('regenerateMessage');
+    await regenerate('feat: revised draft');
+    assert.equal(repo.inputBox.value, 'feat: revised draft');
+    report('One-click generation and regeneration update only the original repository across editor changes');
+
+    const edited = await start();
+    repo.inputBox.value = 'edited while generating';
+    await edited('feat: stale draft');
+    assert.equal(repo.inputBox.value, 'edited while generating');
+    repo.inputBox.value = '';
+    const stale = await start();
+    await update('language', 'Deutsch');
+    await stale('feat: outdated language');
+    assert.equal(repo.inputBox.value, '');
+    const restaged = await start();
+    fs.appendFileSync(sample.fsPath, 'new staged content\n');
+    await repo.add([sample.fsPath]);
+    await restaged('feat: outdated snapshot');
+    assert.equal(repo.inputBox.value, '');
+    assert.equal(requests.length, 5);
+    report('Changes to manual input, language or staged content prevent stale responses from being applied');
+
+    await update('exclude', ['**']);
+    await command('generateMessage', { rootUri });
+    assert.equal(requests.length, 5);
+    assert.equal(repo.inputBox.value, '');
+    await update('exclude', undefined);
+    report('One-click generation sends no request if all changes are excluded');
+
+    for (const key of ['enableAutoCommit', 'enableAutoPush', 'enableSplit']) await update(key, true);
+    for (const name of ['aiCommit', 'aiCommitAndPush', 'splitCommit', 'generateMessage']) {
+      if (name === 'generateMessage') await update('previewBeforeGenerate', undefined);
+      const pending = command(name, { rootUri });
+      await vscode.window.tabGroups.close(await waitFor(preview, name + ' preview'));
+      await pending;
+      // Closing a preview restores the previous editor asynchronously. Start the next
+      // command after that focus change, so it isn't a switch during the new review.
+      await waitFor(() => !preview() && vscode.window.activeTextEditor?.document.uri.toString() ===
+        vscode.Uri.joinPath(other.rootUri, 'src/view.ts').toString(), name + ' editor restored');
+      assert.equal(requests.length, 5);
+    }
+    report('Automation and split always require review, resetting the setting restores draft review');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 }
 
 exports.run = async function() {
@@ -35,7 +138,7 @@ exports.run = async function() {
       report('Loaded packaged extension');
     }
     await extension.activate();
-    for (const key of ['ai.language', 'ai.customLanguage', 'ai.prompt', 'ai.template']) {
+    for (const key of ['ai.language', 'ai.customLanguage', 'ai.prompt', 'ai.template', 'ai.previewBeforeGenerate']) {
       assert.equal(vscode.workspace.getConfiguration('gitlume').inspect(key).defaultValue,
         extension.packageJSON.contributes.configuration.properties['gitlume.' + key].default);
     }
@@ -154,6 +257,7 @@ exports.run = async function() {
     assert.equal(repo.inputBox.value,'manual draft');
     assert.equal(other.inputBox.value,'second draft');
     report('Same-name file in another worktree cancels pending review without overwriting either draft');
+    await checkDrafts(repo, other);
     report('PASS');
   } catch (e) {
     report(e.stack);

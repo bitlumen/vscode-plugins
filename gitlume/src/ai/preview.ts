@@ -5,7 +5,8 @@ import type { Change } from '../git/types';
 import type { Group } from '../commit/split';
 import { previewHtml, groupsHtml, type Preview } from './reviewPage';
 
-function review(title: string, render: (nonce: string) => string, count: number, signal: AbortSignal): Promise<string[]> {
+function review(title: string, render: (nonce: string) => string, count: number, signal: AbortSignal,
+  onConfirm?: () => void): Promise<string[]> {
   checkAbort(signal);
   const panel = vscode.window.createWebviewPanel('gitlume.review', 'GitLume · ' + title, vscode.ViewColumn.Active,
     { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true });
@@ -24,6 +25,8 @@ function review(title: string, render: (nonce: string) => string, count: number,
       const entries = value?.messages;
       if (value?.action === 'send' && Array.isArray(entries) && entries.length === count &&
           entries.every(text => typeof text === 'string' && text.trim() && text.length <= 5000 && !text.includes('\0'))) {
+        // Disposing the preview can immediately restore an editor in a different repository.
+        onConfirm?.();
         finish(entries);
       } else abort();
     });
@@ -32,8 +35,8 @@ function review(title: string, render: (nonce: string) => string, count: number,
   });
 }
 
-export async function confirmRequest(data: Preview, signal: AbortSignal): Promise<void> {
-  await review('发送前预览', nonce => previewHtml(data, nonce), 0, signal);
+export async function confirmRequest(data: Preview, signal: AbortSignal, onConfirm: () => void): Promise<void> {
+  await review('发送前预览', nonce => previewHtml(data, nonce), 0, signal, onConfirm);
 }
 
 export async function reviewGroups(root: string, changes: Change[], groups: Group[], signal: AbortSignal): Promise<Group[]> {
