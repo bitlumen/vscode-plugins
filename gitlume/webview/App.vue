@@ -11,6 +11,7 @@ const info = shallowRef<PanelInfo>();
 const rows = shallowRef<Row[]>([]);
 const selected = shallowRef<Row>();
 const detail = shallowRef<Selection>();
+const changeView = ref<'tree' | 'list'>('tree');
 const scroller = ref<HTMLElement>();
 const searchBox = ref<HTMLInputElement>();
 const top = ref(0);
@@ -65,6 +66,10 @@ function togglePin() {
 function clearPin() {
   pinned.value = '';
   if (selected.value) select(selected.value);
+}
+function setChangeView(mode: 'tree' | 'list') {
+  changeView.value = mode;
+  send({ type: 'changeView', mode });
 }
 function jump(index: number) {
   const row = rows.value[index];
@@ -122,6 +127,7 @@ function receive(event: MessageEvent<Update>) {
   switch (msg.type) {
     case 'init':
       info.value = msg.info;
+      changeView.value = msg.info.changeView ?? 'tree';
       rows.value = [];
       selected.value = detail.value = undefined;
       width.value = 1;
@@ -153,7 +159,14 @@ function receive(event: MessageEvent<Update>) {
       if (!selected.value && !locating.value && rows.value.length) select(rows.value[0]);
       break;
     }
-    case 'focus': jump(rows.value.findIndex(r => r.id === msg.id)); break;
+    case 'changeView': changeView.value = msg.mode; break;
+    case 'focus':
+      if (msg.external) {
+        seeking = false;
+        filter.value = author.value = pinned.value = notice.value = missing.value = '';
+      }
+      jump(rows.value.findIndex(r => r.id === msg.id));
+      break;
     case 'detail':
       if (msg.value.commit.id === selected.value?.id) detail.value = msg.value;
       break;
@@ -280,6 +293,7 @@ onUnmounted(() => {
     <section v-if="expanded && selected" class="inspector" :style="{ height:size+'vh' }">
       <div class="resize" @pointerdown="resize" title="拖动调整高度"></div>
       <Details v-if="detail" :value="detail" :selected="selected" :scope="info?.scope" :pinned="pinned" :graph="graph"
+        :change-view="changeView" @view="setChangeView"
         @compare="togglePin" @parent="id => {pinned = ''; if(selected)select(selected,id)}" @close="expanded=false" />
       <div v-else class="empty">{{ notice || '正在读取提交详情…' }}</div>
     </section>

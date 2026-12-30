@@ -10,7 +10,7 @@ import { AIController } from './ai/controller';
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('GitLume');
-  const panels = new HistoryPanels(context.extensionUri);
+  const panels = new HistoryPanels(context.extensionUri, context.globalState);
   const blame = new BlameController(panels);
   const workflow = new CommitWorkflow();
   const ai = new AIController(context, workflow);

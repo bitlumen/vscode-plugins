@@ -13,7 +13,21 @@ export class HistoryPanels implements vscode.Disposable {
   private readonly panels = new Map<string, HistoryPanel>();
   private readonly documents = new HistoryDocuments();
 
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  private mode: 'tree' | 'list';
+
+  constructor(private readonly extensionUri: vscode.Uri, private readonly state: vscode.Memento) {
+    this.mode = state.get('gitlume.changeView') === 'list' ? 'list' : 'tree';
+  }
+
+  get changeView() { return this.mode; }
+
+  async setChangeView(mode: 'tree' | 'list'): Promise<void> {
+    if (mode !== 'tree' && mode !== 'list') return;
+    this.mode = mode;
+    for (const panel of this.panels.values()) panel.post({ type: 'changeView', mode });
+    try { await this.state.update('gitlume.changeView', mode); }
+    catch { throw new UserError('本次已切换视图，但无法保存显示偏好。'); }
+  }
 
   open(ctx: Context, scope?: Scope, target?: string, highlight?: string): void {
     ensureOpen(ctx);
@@ -112,7 +126,7 @@ class HistoryPanel implements vscode.Disposable {
     else if (target) void this.load('locate', undefined, target).catch(report);
   }
 
-  private post(message: Update): void {
+  post(message: Update): void {
     if (!this.lifetime.signal.aborted) void this.panel.webview.postMessage(message);
   }
 
@@ -144,6 +158,7 @@ class HistoryPanel implements vscode.Disposable {
         this.timeline = list;
         if (kind !== 'filter') this.stale = false;
         this.post({ type: 'init', info: {
+          changeView: this.owner.changeView,
           graph: !this.scope, repo: path.basename(this.ctx.git.root), scope: this.scope,
           branch: this.scope?.revision?.slice(0, 8) ?? list.view.branch,
           ref: list.ref, refs: list.view.refs, highlight: this.highlight,
@@ -187,6 +202,7 @@ class HistoryPanel implements vscode.Disposable {
       return;
     }
     if (msg.type === 'refresh') return this.load('reset');
+    if (msg.type === 'changeView') return this.owner.setChangeView(msg.mode);
     if (msg.type === 'more') return this.load('more');
     const list = this.timeline;
     if (!list) return;

@@ -6,7 +6,7 @@ const { createRequire } = require('node:module');
 const { compileFunction } = require('node:vm');
 
 // Deliver real panel messages with a controlled completion order for Git lookups.
-function graph(t, pageSize = 10, singleFile = false) {
+function graph(t, pageSize = 10, singleFile = false, state = new Map()) {
   const updates = [];
   const pending = [];
   const ids = ['a'.repeat(40), 'b'.repeat(40)];
@@ -32,7 +32,9 @@ function graph(t, pageSize = 10, singleFile = false) {
   };
   compileFunction(readFileSync(file, 'utf8'), ['exports', 'require'], { filename: file })(
     exports, name => modules[name] ?? load(name));
-  const panels = new exports.HistoryPanels('test');
+  const panels = new exports.HistoryPanels('test', {
+    get: key => state.get(key), update: async (key, value) => state.set(key, value),
+  });
   t.after(() => panels.dispose());
   const git = {
     root: 'repo', head: async () => ids[0], branch: async () => 'main',
@@ -53,6 +55,20 @@ function graph(t, pageSize = 10, singleFile = false) {
   const send = message => { webview.receive(message); return setImmediate(); };
   return { send, pending, updates, ids };
 }
+
+test('切换变更文件视图只保存合法偏好，不重新查询历史，其他面板读取同一偏好', async t => {
+  const state = new Map();
+  const first = graph(t, 10, false, state);
+  await first.send({ type: 'ready' });
+  assert.equal(first.updates.find(m=>m.type === 'init').info.changeView, 'tree');
+  first.updates.length = 0;
+  await first.send({ type:'changeView', mode:'list' });
+  await first.send({ type:'changeView', mode:'bad' });
+  assert.deepEqual(first.updates, [{ type:'changeView', mode:'list' }]);
+  const second = graph(t, 10, true, state);
+  await second.send({ type: 'ready' });
+  assert.equal(second.updates.find(m=>m.type === 'init').info.changeView, 'list');
+});
 
 test('无效页长回退到默认值，文件历史不会反复返回空页', async t => {
   const { send, updates, ids } = graph(t, 'invalid', true);
